@@ -1,0 +1,72 @@
+import * as THREE from 'three';
+import { INCH, type CymbalItem, type CymbalKind } from '../model';
+import { Bag, cyl, rod, v } from './geo';
+import { cymbalMaterial, feltMaterial, standMaterial } from './materials';
+
+const BELL: Record<CymbalKind, number> = { ride: 0.25, crash: 0.2, splash: 0.22, hihat: 0.22, china: 0.24 };
+const THICK = 0.0013;
+
+/** シンバルの全高（カップ頂点〜エッジ） */
+export function cymbalHeight(kind: CymbalKind, diameter: number) {
+  const R = (diameter * INCH) / 2;
+  const rb = R * BELL[kind];
+  return rb * 0.42 + R * (kind === 'china' ? 0.06 : 0.085);
+}
+
+/** 断面（カップ→ボウ→エッジ）を回転体にする。原点=カップ頂点の穴。 */
+function cymbalGeometry(kind: CymbalKind, diameter: number) {
+  const R = (diameter * INCH) / 2;
+  const rb = R * BELL[kind];
+  const hb = rb * 0.42;
+  const bow = R * (kind === 'china' ? 0.06 : 0.085);
+  const top: THREE.Vector2[] = [];
+  const r0 = 0.005;
+  const NB = 12, NW = 30;
+  for (let i = 0; i <= NB; i++) {
+    const t = i / NB;
+    const shape = kind === 'china' ? Math.pow(t, 3) : 1 - Math.cos((t * Math.PI) / 2);
+    top.push(new THREE.Vector2(r0 + (rb - r0) * t, -hb * shape));
+  }
+  for (let i = 1; i <= NW; i++) {
+    const s = i / NW;
+    let y = -hb - bow * (0.55 * s + 0.45 * s * s);
+    if (kind === 'china' && s > 0.8) y += ((s - 0.8) / 0.2) ** 1.4 * R * 0.09; // 反り返ったエッジ
+    top.push(new THREE.Vector2(rb + (R - rb) * s, y));
+  }
+  const pts = [...top, ...top.slice().reverse().map((p) => new THREE.Vector2(p.x, p.y - THICK))];
+  return new THREE.LatheGeometry(pts, 128);
+}
+
+/** シンバル本体（ハイハットは上下 2 枚）。原点=（トップ）カップ頂点。 */
+export function buildCymbalBody(item: CymbalItem) {
+  const bag = new Bag();
+  const mat = cymbalMaterial(item.finish);
+  const chrome = standMaterial();
+  const felt = feltMaterial();
+  const h = cymbalHeight(item.kind, item.diameter);
+
+  bag.add(mat, cymbalGeometry(item.kind, item.diameter));
+  if (item.kind === 'hihat') {
+    const bottom = cymbalGeometry(item.kind, item.diameter);
+    bottom.scale(1, -1, 1);
+    bottom.translate(0, -(2 * h + 0.012), 0);
+    bag.add(mat, bottom);
+    // クラッチ
+    bag.add(felt, cyl(v(0, 0.007, 0), 0.016, 0.012));
+    bag.add(felt, cyl(v(0, -0.009, 0), 0.016, 0.012));
+    bag.add(chrome, cyl(v(0, 0.03, 0), 0.011, 0.034));
+    bag.add(chrome, rod(v(0.011, 0.034, 0), v(0.03, 0.034, 0), 0.003, 8));
+  } else {
+    // ティルター軸・フェルト・ウイングナット
+    bag.add(chrome, rod(v(0, -0.04, 0), v(0, 0.03, 0), 0.003, 8));
+    bag.add(felt, cyl(v(0, 0.008, 0), 0.018, 0.013));
+    bag.add(felt, cyl(v(0, -0.011, 0), 0.018, 0.013));
+    bag.add(chrome, cyl(v(0, -0.022, 0), 0.012, 0.008));
+    bag.add(chrome, cyl(v(0, 0.02, 0), 0.006, 0.008, 6));
+    bag.add(chrome, new THREE.BoxGeometry(0.028, 0.004, 0.006).translate(0, 0.025, 0));
+  }
+
+  const body = new THREE.Group();
+  bag.flush(body);
+  return { body, h };
+}

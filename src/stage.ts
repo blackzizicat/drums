@@ -1,0 +1,364 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { buildThrone } from './build/hardware';
+import { concreteTexture, plankTexture, rugTexture } from './build/materials';
+
+export type CameraPreset = 'quarter' | 'front' | 'player' | 'top';
+
+const PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
+  quarter: { pos: [2.3, 1.7, 3.3], target: [0, 0.62, -0.15] },
+  front: { pos: [0, 1.15, 4.3], target: [0, 0.68, -0.1] },
+  player: { pos: [0.05, 1.55, -1.75], target: [0, 0.6, 0.25] },
+  top: { pos: [0, 5.2, -0.14], target: [0, 0, -0.15] },
+};
+
+// 後処理込みで 60fps を保つため 2 倍まで（4x MSAA があるので輪郭は十分滑らか）
+const PIXEL_RATIO = Math.min(window.devicePixelRatio, 2);
+
+/** 画面の四隅をわずかに落として視線を中央へ集める */
+const VignetteShader = {
+  uniforms: { tDiffuse: { value: null }, strength: { value: 0.38 } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float strength; varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      float d = length((vUv - 0.5) * vec2(1.0, 0.8));
+      c.rgb *= 1.0 - strength * smoothstep(0.28, 0.72, d);
+      gl_FragColor = c;
+    }`,
+};
+
+/** 撮影スタジオ風の環境（ソフトボックス）。金属やラッカーへの映り込みになる。 */
+function studioEnvironment(renderer: THREE.WebGLRenderer) {
+  const env = new THREE.Scene();
+  env.add(new THREE.Mesh(new THREE.BoxGeometry(24, 12, 24), new THREE.MeshBasicMaterial({ color: '#30333a', side: THREE.BackSide })));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), new THREE.MeshBasicMaterial({ color: '#7d766f' }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -1;
+  env.add(floor);
+  const box = (w: number, h: number, color: string, power: number, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide }));
+    m.position.set(x, y, z);
+    m.lookAt(0, 0.8, 0);
+    env.add(m);
+  };
+  box(9, 6, '#ffffff', 2.2, 0, 5.8, 0.5); // 天井の大きな面光源
+  box(1.6, 7, '#fff0dc', 6, 7, 2.6, 4); // キー側の縦ストリップ
+  box(1.6, 7, '#dbe8ff', 4, -7.5, 2.6, 2); // 反対側（やや青）
+  box(1.0, 5, '#ffffff', 5, 3, 2.2, 9); // 正面の細いストリップ
+  box(1.0, 5, '#ffffff', 3, -4.5, 2.2, 9);
+  box(8, 1.0, '#ffffff', 3, 0, 4, -9); // 奥のリムライト
+  box(1.2, 4, '#ffe2c4', 3.5, -6, 2, -6);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const tex = pmrem.fromScene(env, 0.015).texture;
+  pmrem.dispose();
+  env.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+  });
+  return tex;
+}
+
+interface Backdrop {
+  label: string;
+  bg: string;
+  floor: string;
+  floorRough: number;
+  wood?: boolean;
+  plain?: boolean;
+  rug: string;
+  env: number;
+  key: number;
+  spots?: boolean;
+}
+
+export const BACKDROPS: Record<string, Backdrop> = {
+  studio: { label: 'スタジオ', bg: '#14161b', floor: '#2a2c31', floorRough: 0.75, rug: '#3a332d', env: 0.85, key: 3.0 },
+  white: { label: 'ホワイト', bg: '#e6e8ec', floor: '#dfe1e5', floorRough: 0.7, plain: true, rug: '#3b3f48', env: 1.15, key: 2.2 },
+  stage: { label: 'ステージ', bg: '#040407', floor: '#141418', floorRough: 0.4, rug: '#131316', env: 0.45, key: 1.6, spots: true },
+  loft: { label: 'ウッド', bg: '#2a2019', floor: '#b48a58', floorRough: 0.55, wood: true, rug: '#5a1d1f', env: 0.95, key: 2.8 },
+};
+
+interface Fly {
+  t0: number;
+  ms: number;
+  fromPos: THREE.Vector3;
+  toPos: THREE.Vector3;
+  fromTarget: THREE.Vector3;
+  toTarget: THREE.Vector3;
+}
+
+export class Stage {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(32, 1, 0.1, 45);
+  readonly renderer: THREE.WebGLRenderer;
+  readonly controls: OrbitControls;
+  /** 画面タップ（ドラッグではない）時に呼ばれる */
+  onTap: (raycaster: THREE.Raycaster) => void = () => {};
+  /** 指を置いた位置がドラッグできるパーツなら、その掴んだ点を返す */
+  dragStart: (raycaster: THREE.Raycaster) => THREE.Vector3 | null = () => null;
+  /** 掴んだ点からの床方向の移動量（メートル） */
+  onDragMove: (dx: number, dz: number) => void = () => {};
+  onDragEnd: () => void = () => {};
+
+  private composer!: EffectComposer;
+  private raycaster = new THREE.Raycaster();
+  private fly: Fly | null = null;
+  private key: THREE.DirectionalLight;
+  private spots = new THREE.Group();
+  private floorMat = new THREE.MeshStandardMaterial({ envMapIntensity: 0.35 });
+  private rugMat = new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0.25, map: rugTexture(), bumpMap: rugTexture(), bumpScale: 1.2 });
+  private planks = plankTexture();
+  private concrete = concreteTexture();
+  private saved: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }));
+    r.setPixelRatio(PIXEL_RATIO);
+    r.toneMapping = THREE.NeutralToneMapping; // 選んだ色が濁らない
+    r.toneMappingExposure = 1.0;
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene.environment = studioEnvironment(r);
+
+    // 後処理: MSAA → 接地の陰影(GTAO) → 周辺減光 → トーンマッピング
+    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const gtao = new GTAOPass(this.scene, this.camera, 1, 1);
+    gtao.updateGtaoMaterial({ radius: 0.16, distanceExponent: 1.4, thickness: 1.2, scale: 1.1, samples: 16 });
+    // ノイズ除去を強めに（弱いと暗部に白い点が残る）
+    gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 12, radiusExponent: 1, rings: 3, samples: 16 });
+    this.composer.addPass(gtao);
+    this.composer.addPass(new ShaderPass(VignetteShader));
+    this.composer.addPass(new OutputPass());
+
+    // ライト
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#30281f', 0.35));
+    const key = (this.key = new THREE.DirectionalLight('#fff4e6', 2.6));
+    key.position.set(2.6, 5, 3.2);
+    key.castShadow = true;
+    key.shadow.mapSize.set(4096, 4096);
+    key.shadow.bias = -0.0003;
+    key.shadow.normalBias = 0.012;
+    key.shadow.radius = 5;
+    Object.assign(key.shadow.camera, { left: -2.6, right: 2.6, top: 2.6, bottom: -2.6, near: 0.5, far: 14 });
+    this.scene.add(key);
+    const rim = new THREE.DirectionalLight('#bcd4ff', 0.9);
+    rim.position.set(-3, 2.5, -3);
+    this.scene.add(rim);
+    for (const [color, x] of [['#ff2d86', -2.4], ['#2d6bff', 2.4]] as const) {
+      const s = new THREE.SpotLight(color, 26, 12, 0.55, 0.8, 1.4);
+      s.position.set(x, 3.6, -1.8);
+      s.target.position.set(-x * 0.2, 0.5, 0);
+      this.spots.add(s, s.target);
+    }
+    this.scene.add(this.spots);
+
+    // 床・ラグ・スローン
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 64), this.floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    this.scene.add(floor);
+    const rug = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.008, 2.3), this.rugMat);
+    rug.position.set(0, 0.004, -0.2);
+    rug.receiveShadow = true;
+    this.scene.add(rug);
+    this.scene.add(buildThrone());
+
+    // カメラ操作（1 本指: 回転 / 2 本指: ズーム・移動）
+    const c = (this.controls = new OrbitControls(this.camera, canvas));
+    c.enableDamping = true;
+    c.dampingFactor = 0.09;
+    c.minDistance = 0.35;
+    c.maxDistance = 8;
+    c.maxPolarAngle = Math.PI / 2 - 0.04;
+    c.zoomSpeed = 0.9;
+    this.jump('quarter');
+
+    this.bindTap();
+    window.addEventListener('resize', () => this.resize());
+    this.resize();
+    r.setAnimationLoop((t) => this.frame(t));
+  }
+
+  setBackdrop(id: string) {
+    const b = BACKDROPS[id] ?? BACKDROPS.studio;
+    this.scene.background = new THREE.Color(b.bg);
+    this.scene.fog = new THREE.Fog(b.bg, 4.5, 13);
+    this.scene.environmentIntensity = b.env;
+    this.floorMat.color.set(b.floor);
+    this.floorMat.roughness = b.floorRough;
+    this.floorMat.map = b.wood ? this.planks : b.plain ? null : this.concrete;
+    this.floorMat.needsUpdate = true;
+    this.rugMat.color.set(b.rug);
+    this.key.intensity = b.key;
+    this.spots.visible = !!b.spots;
+  }
+
+  preset(p: CameraPreset) {
+    const s = PRESETS[p];
+    this.flyTo(new THREE.Vector3(...s.pos), new THREE.Vector3(...s.target));
+  }
+
+  /**
+   * パーツへクローズアップ。全景の視点は覚えておく。
+   * cost(カメラ位置) が小さい向きを選ぶ（他のパーツに隠れない角度を探すため）。
+   */
+  focus(sphere: THREE.Sphere, cost: (from: THREE.Vector3) => number = () => 0) {
+    if (!this.saved) this.saved = { pos: this.camera.position.clone(), target: this.controls.target.clone() };
+    const cur = this.camera.position.clone().sub(this.controls.target);
+    const az0 = Math.atan2(cur.x, cur.z);
+    const dist = Math.max(0.75, (sphere.radius / Math.sin((this.camera.fov * Math.PI) / 360)) * 1.45);
+    let best: THREE.Vector3 | null = null;
+    let bestScore = Infinity;
+    const turns = [0, 30, -30, 60, -60, 100, -100, 140, -140, 180];
+    [0.5, 0.9].forEach((elev, ei) => {
+      turns.forEach((deg, ti) => {
+        const az = az0 + (deg * Math.PI) / 180;
+        const pos = new THREE.Vector3(Math.sin(az) * Math.cos(elev), Math.sin(elev), Math.cos(az) * Math.cos(elev)).multiplyScalar(dist).add(sphere.center);
+        const score = cost(pos) * 100 + ti + ei * 4; // 隠れないこと最優先、次にいまの向きに近いこと
+        if (score < bestScore) {
+          bestScore = score;
+          best = pos;
+        }
+      });
+    });
+    this.flyTo(best!, sphere.center.clone());
+  }
+
+  /** 全景へ戻る */
+  unfocus() {
+    if (!this.saved) return;
+    this.flyTo(this.saved.pos, this.saved.target);
+    this.saved = null;
+  }
+
+  /** 編集中のパーツが動いた分だけ視点も平行移動する */
+  shift(delta: THREE.Vector3) {
+    if (this.fly) {
+      this.fly.toPos.add(delta);
+      this.fly.toTarget.add(delta);
+    } else {
+      this.camera.position.add(delta);
+      this.controls.target.add(delta);
+    }
+  }
+
+  /** 注視点を center へ滑らかに移す（視点の向きと距離は保つ） */
+  recenter(center: THREE.Vector3) {
+    const delta = center.clone().sub(this.controls.target);
+    this.flyTo(this.camera.position.clone().add(delta), center, 320);
+  }
+
+  /** いまの画面を JPEG の data URL で返す */
+  capture() {
+    this.composer.render();
+    return this.canvas.toDataURL('image/jpeg', 0.92);
+  }
+
+  private jump(p: CameraPreset) {
+    this.camera.position.set(...PRESETS[p].pos);
+    this.controls.target.set(...PRESETS[p].target);
+    this.controls.update();
+  }
+
+  private flyTo(pos: THREE.Vector3, target: THREE.Vector3, ms = 650) {
+    this.fly = {
+      t0: performance.now(), ms,
+      fromPos: this.camera.position.clone(), toPos: pos.clone(),
+      fromTarget: this.controls.target.clone(), toTarget: target.clone(),
+    };
+    this.controls.enabled = false;
+  }
+
+  private frame(now: number) {
+    if (this.fly) {
+      const f = this.fly;
+      const t = Math.min(1, (now - f.t0) / f.ms);
+      const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      this.camera.position.lerpVectors(f.fromPos, f.toPos, e);
+      this.controls.target.lerpVectors(f.fromTarget, f.toTarget, e);
+      this.camera.lookAt(this.controls.target);
+      if (t >= 1) {
+        this.fly = null;
+        this.controls.enabled = true;
+      }
+    }
+    if (!this.fly) this.controls.update();
+    this.composer.render();
+  }
+
+  private resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.composer.setPixelRatio(PIXEL_RATIO);
+    this.composer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private bindTap() {
+    let start: { x: number; y: number; t: number; id: number } | null = null;
+    let touches = 0;
+    const el = this.canvas;
+    const aim = (e: PointerEvent) => {
+      const rect = el.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      this.raycaster.setFromCamera(ndc, this.camera);
+      return this.raycaster;
+    };
+
+    // パーツのドラッグ移動。カメラ操作より先に受け取り、掴めたらカメラには渡さない。
+    let drag: { id: number; plane: THREE.Plane; origin: THREE.Vector3 } | null = null;
+    el.addEventListener('pointerdown', (e) => {
+      if (drag || touches > 0 || this.fly) return;
+      const grab = this.dragStart(aim(e));
+      if (!grab) return;
+      e.stopImmediatePropagation();
+      el.setPointerCapture(e.pointerId);
+      // 掴んだ高さの水平面上を滑らせる
+      drag = { id: e.pointerId, plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -grab.y), origin: grab };
+    }, { capture: true });
+    el.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      e.stopImmediatePropagation();
+      const ray = aim(e).ray;
+      if (Math.abs(ray.direction.y) < 0.06) return; // ほぼ水平な視線では位置が定まらない
+      const p = ray.intersectPlane(drag.plane, new THREE.Vector3());
+      if (p) this.onDragMove(p.x - drag.origin.x, p.z - drag.origin.z);
+    }, { capture: true });
+    const drop = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      e.stopImmediatePropagation();
+      drag = null;
+      this.onDragEnd();
+    };
+    el.addEventListener('pointerup', drop, { capture: true });
+    el.addEventListener('pointercancel', drop, { capture: true });
+    el.addEventListener('pointerdown', (e) => {
+      touches += 1;
+      start = touches === 1 ? { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId } : null;
+    });
+    const end = (e: PointerEvent, cancelled: boolean) => {
+      touches = Math.max(0, touches - 1);
+      const s = start;
+      if (!s || s.id !== e.pointerId) return;
+      start = null;
+      if (cancelled || this.fly) return;
+      if (Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8 || performance.now() - s.t > 400) return;
+      this.onTap(aim(e));
+    };
+    el.addEventListener('pointerup', (e) => end(e, false));
+    el.addEventListener('pointercancel', (e) => end(e, true));
+  }
+}

@@ -1,0 +1,484 @@
+import * as THREE from 'three';
+import type { CymbalFinish, HardwareFinish, HeadType, ShellFinish } from '../model';
+
+// テクスチャはすべて端末上で Canvas から手続き生成する（外部アセット・通信なし）。
+
+const textures = new Map<string, THREE.CanvasTexture>();
+const materials = new Map<string, THREE.Material>();
+
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function tex(key: string, w: number, h: number, srgb: boolean, draw: (c: CanvasRenderingContext2D, w: number, h: number) => void) {
+  let t = textures.get(key);
+  if (t) return t;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  draw(canvas.getContext('2d')!, w, h);
+  t = new THREE.CanvasTexture(canvas);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  textures.set(key, t);
+  return t;
+}
+
+function cached<T extends THREE.Material>(key: string, make: () => T): T {
+  let m = materials.get(key) as T | undefined;
+  if (!m) materials.set(key, (m = make()));
+  return m;
+}
+
+/** 木目の下地を描く（明度のみ。色は material.color で乗算） */
+function drawWood(c: CanvasRenderingContext2D, w: number, h: number, seed: number) {
+  const r = rng(seed);
+  c.fillStyle = '#e6e6e6';
+  c.fillRect(0, 0, w, h);
+  // 杢（もく）: 胴を一周する方向に明暗がゆらぐ帯
+  for (let i = 0; i < 46; i++) {
+    const x = r() * w, bw = 20 + r() * 90;
+    const g = c.createLinearGradient(x - bw, 0, x + bw, 0);
+    const tone = r() < 0.5 ? '255,255,255' : '40,22,8';
+    g.addColorStop(0, `rgba(${tone},0)`);
+    g.addColorStop(0.5, `rgba(${tone},${0.05 + r() * 0.07})`);
+    g.addColorStop(1, `rgba(${tone},0)`);
+    c.fillStyle = g;
+    for (const ox of [-w, 0, w]) c.fillRect(x - bw + ox, 0, bw * 2, h);
+  }
+  // 年輪の筋（左右でつながるよう整数周期のうねり）
+  for (let i = 0; i < 900; i++) {
+    const y = r() * h;
+    const amp = 1 + r() * 6;
+    const k = 1 + Math.floor(r() * 3);
+    const ph = r() * Math.PI * 2;
+    c.strokeStyle = `rgba(${r() < 0.18 ? 255 : 34},${22},${10},${0.025 + r() * 0.09})`;
+    c.lineWidth = 0.5 + r() * 2.4;
+    c.beginPath();
+    for (let x = 0; x <= w; x += 16) {
+      const yy = y + Math.sin((x / w) * Math.PI * 2 * k + ph) * amp;
+      if (x === 0) c.moveTo(x, yy);
+      else c.lineTo(x, yy);
+    }
+    c.stroke();
+  }
+  // 導管（細かい点状の孔）
+  for (let i = 0; i < 3500; i++) {
+    c.fillStyle = `rgba(30,18,8,${0.03 + r() * 0.06})`;
+    c.fillRect(r() * w, r() * h, 2 + r() * 5, 1);
+  }
+}
+
+function woodTex() {
+  return tex('wood', 2048, 1024, true, (c, w, h) => drawWood(c, w, h, 7));
+}
+
+/** バースト塗装: 木目の上で、上下の縁へ向かって濃く沈む */
+function burstTex() {
+  return tex('burst', 2048, 1024, true, (c, w, h) => {
+    drawWood(c, w, h, 9);
+    const g = c.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, 'rgba(8,4,2,0.96)');
+    g.addColorStop(0.2, 'rgba(8,4,2,0.55)');
+    g.addColorStop(0.42, 'rgba(8,4,2,0)');
+    g.addColorStop(0.58, 'rgba(8,4,2,0)');
+    g.addColorStop(0.8, 'rgba(8,4,2,0.55)');
+    g.addColorStop(1, 'rgba(8,4,2,0.96)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+  });
+}
+
+/** パール（真珠調のラップ）: 明暗の雲がうねる模様 */
+function pearlTex() {
+  const t = tex('pearl', 1024, 1024, true, (c, w, h) => {
+    const r = rng(83);
+    c.fillStyle = '#d8d8d8';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 520; i++) {
+      const x = r() * w, y = r() * h, rx = 26 + r() * 80, ry = rx * (0.25 + r() * 0.4), rot = r() * Math.PI;
+      const light = r() < 0.55;
+      for (const ox of [-w, 0, w]) {
+        for (const oy of [-h, 0, h]) {
+          c.save();
+          c.translate(x + ox, y + oy);
+          c.rotate(rot);
+          c.scale(1, ry / rx);
+          const g = c.createRadialGradient(0, 0, 0, 0, 0, rx);
+          g.addColorStop(0, light ? 'rgba(255,255,255,0.42)' : 'rgba(40,40,46,0.34)');
+          g.addColorStop(0.6, light ? 'rgba(255,255,255,0.16)' : 'rgba(40,40,46,0.14)');
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          c.fillStyle = g;
+          c.beginPath();
+          c.arc(0, 0, rx, 0, Math.PI * 2);
+          c.fill();
+          c.restore();
+        }
+      }
+    }
+  });
+  t.repeat.set(3, 1);
+  return t;
+}
+
+/** スナッピー: コイル状の細いワイヤーが並ぶ（隙間は透過） */
+function snareWireTex() {
+  return tex('snare-wire', 512, 128, true, (c, w, h) => {
+    c.clearRect(0, 0, w, h);
+    const strands = 20;
+    for (let i = 0; i < strands; i++) {
+      const y = ((i + 0.5) / strands) * h;
+      for (let x = 0; x < w; x += 4) {
+        c.fillStyle = x % 8 === 0 ? '#f4f4f4' : '#8c8c8c';
+        c.fillRect(x, y - 1.6 + Math.sin(x * 0.8) * 0.5, 4, 3.2);
+      }
+    }
+  });
+}
+
+function sparkleTex() {
+  return tex('sparkle', 512, 512, true, (c, w, h) => {
+    const r = rng(11);
+    c.fillStyle = '#8a8a8a';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 26000; i++) {
+      const g = 90 + Math.floor(r() * 165);
+      c.fillStyle = `rgb(${g},${g},${g})`;
+      const s = r() < 0.15 ? 2 : 1;
+      c.fillRect(r() * w, r() * h, s, s);
+    }
+  });
+}
+
+function calfTex() {
+  return tex('calf', 512, 512, true, (c, w, h) => {
+    const r = rng(23);
+    c.fillStyle = '#e7d8b4';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 90; i++) {
+      const x = r() * w, y = r() * h, rad = 30 + r() * 110;
+      const g = c.createRadialGradient(x, y, 0, x, y, rad);
+      const dark = r() < 0.6;
+      g.addColorStop(0, dark ? 'rgba(150,105,55,0.10)' : 'rgba(255,248,225,0.12)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g;
+      c.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+    }
+    for (let i = 0; i < 700; i++) {
+      c.strokeStyle = `rgba(120,85,45,${0.02 + r() * 0.05})`;
+      c.lineWidth = 0.6;
+      const x = r() * w, y = r() * h, a = r() * Math.PI * 2, l = 8 + r() * 30;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+      c.stroke();
+    }
+  });
+}
+
+function coatedColorTex() {
+  return tex('coated-color', 512, 512, true, (c, w, h) => {
+    const r = rng(37);
+    c.fillStyle = '#f6f6f6';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 70; i++) {
+      const x = r() * w, y = r() * h, rad = 30 + r() * 120;
+      const g = c.createRadialGradient(x, y, 0, x, y, rad);
+      g.addColorStop(0, r() < 0.5 ? 'rgba(0,0,0,0.014)' : 'rgba(255,255,255,0.03)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g;
+      c.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+    }
+    for (let i = 0; i < 14000; i++) {
+      c.fillStyle = `rgba(0,0,0,${0.02 + r() * 0.05})`;
+      c.fillRect(r() * w, r() * h, 1, 1);
+    }
+  });
+}
+
+function coatedTex() {
+  return tex('coated', 256, 256, false, (c, w, h) => {
+    const r = rng(31);
+    const img = c.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) {
+      const g = 110 + Math.floor(r() * 145);
+      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = g;
+      img.data[i * 4 + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+  });
+}
+
+/** シンバル表面。v 方向（中心→エッジ）に同心のレイジング溝、ドライはハンマー痕。 */
+function cymbalTex(finish: CymbalFinish) {
+  return tex(`cymbal-${finish}`, 1024, 1024, true, (c, w, h) => {
+    const r = rng(finish === 'dry' ? 41 : finish === 'brilliant' ? 43 : 47);
+    const base = finish === 'dry' ? 150 : 222;
+    const spread = finish === 'dry' ? 26 : finish === 'brilliant' ? 22 : 62;
+    let band = 0;
+    for (let y = 0; y < h; y++) {
+      if (y % 6 === 0) band = (r() - 0.5) * spread * 0.6;
+      const g = Math.max(0, Math.min(255, base + band + (r() - 0.5) * spread));
+      c.fillStyle = `rgb(${g},${g},${g})`;
+      c.fillRect(0, y, w, 1);
+    }
+    const dimples = finish === 'dry' ? 1500 : finish === 'standard' ? 320 : 160;
+    for (let i = 0; i < dimples; i++) {
+      const x = r() * w, y = r() * h;
+      const rx = 5 + r() * 12, ry = rx * (0.5 + r() * 0.5);
+      const a = finish === 'dry' ? 0.16 + r() * 0.2 : 0.05 + r() * 0.07;
+      const g = c.createRadialGradient(x, y, 0, x, y, rx);
+      g.addColorStop(0, `rgba(25,20,12,${a})`);
+      g.addColorStop(0.7, `rgba(25,20,12,${a * 0.5})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.save();
+      c.translate(x, y);
+      c.scale(1, ry / rx);
+      c.fillStyle = g;
+      c.beginPath();
+      c.arc(0, 0, rx, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+  });
+}
+
+export function shellMaterial(color: string, finish: ShellFinish) {
+  return cached(`shell-${color}-${finish}`, () => {
+    const m = new THREE.MeshPhysicalMaterial({ color, side: THREE.DoubleSide });
+    if (finish === 'gloss') {
+      m.roughness = 0.38;
+      m.clearcoat = 1;
+      m.clearcoatRoughness = 0.04;
+    } else if (finish === 'pearl') {
+      m.map = pearlTex();
+      m.roughness = 0.3;
+      m.clearcoat = 1;
+      m.clearcoatRoughness = 0.05;
+      m.iridescence = 0.35;
+      m.iridescenceIOR = 1.6;
+    } else if (finish === 'burst') {
+      m.map = burstTex();
+      m.roughness = 0.45;
+      m.clearcoat = 1;
+      m.clearcoatRoughness = 0.04;
+    } else if (finish === 'satin') {
+      m.roughness = 0.6;
+      m.clearcoat = 0.15;
+      m.clearcoatRoughness = 0.5;
+    } else if (finish === 'wood') {
+      m.map = woodTex();
+      m.roughness = 0.5;
+      m.clearcoat = 0.85;
+      m.clearcoatRoughness = 0.08;
+    } else {
+      m.map = sparkleTex();
+      m.map.repeat.set(5, 2);
+      m.normalMap = flakeNormalTex();
+      m.normalScale.set(0.45, 0.45);
+      m.metalness = 0.8;
+      m.roughness = 0.3;
+      m.clearcoat = 1;
+      m.clearcoatRoughness = 0.03;
+    }
+    return m;
+  });
+}
+
+/** バスドラムの木製フープ。木目系の塗装ならメイプル地、それ以外は黒のラッカー。 */
+export function kickHoopMaterial(finish: ShellFinish) {
+  return finish === 'wood' || finish === 'burst' ? shellMaterial('#d9b47c', 'wood') : shellMaterial('#0b0b0d', 'gloss');
+}
+
+export function snareWireMaterial() {
+  return cached('snare-wire', () =>
+    new THREE.MeshStandardMaterial({ map: snareWireTex(), metalness: 1, roughness: 0.3, alphaTest: 0.5, side: THREE.DoubleSide }),
+  );
+}
+
+export function snareMetalMaterial(kind: 'brass' | 'steel') {
+  return cached(`snare-${kind}`, () =>
+    new THREE.MeshPhysicalMaterial({
+      color: kind === 'brass' ? '#d1a550' : '#dfe2e6',
+      metalness: 1,
+      roughness: kind === 'brass' ? 0.17 : 0.11,
+      side: THREE.DoubleSide,
+    }),
+  );
+}
+
+export function innerShellMaterial() {
+  return cached('inner', () => new THREE.MeshStandardMaterial({ color: '#b48d5c', map: woodTex(), roughness: 0.75, side: THREE.DoubleSide }));
+}
+
+const HARDWARE: Record<HardwareFinish, { color: string; roughness: number }> = {
+  chrome: { color: '#f4f5f7', roughness: 0.06 },
+  black: { color: '#1b1b1e', roughness: 0.28 },
+  gold: { color: '#dcb55c', roughness: 0.12 },
+  satin: { color: '#c9cacd', roughness: 0.42 },
+};
+
+export function hardwareMaterial(finish: HardwareFinish) {
+  return cached(`hw-${finish}`, () => new THREE.MeshStandardMaterial({ ...HARDWARE[finish], metalness: 1, side: THREE.DoubleSide }));
+}
+
+export function standMaterial() {
+  return cached('stand', () => new THREE.MeshStandardMaterial({ color: '#eef0f2', metalness: 1, roughness: 0.1 }));
+}
+
+export function badgeMaterial() {
+  return cached('badge', () => new THREE.MeshStandardMaterial({ color: '#d9d4c6', metalness: 1, roughness: 0.42 }));
+}
+
+export function rubberMaterial() {
+  return cached('rubber', () => new THREE.MeshStandardMaterial({ color: '#101010', roughness: 0.85 }));
+}
+
+export function feltMaterial() {
+  return cached('felt', () => new THREE.MeshStandardMaterial({ color: '#3a3836', roughness: 1 }));
+}
+
+export function leatherMaterial() {
+  return cached('leather', () => new THREE.MeshPhysicalMaterial({ color: '#0e0e10', roughness: 0.55, clearcoat: 0.3, clearcoatRoughness: 0.6, side: THREE.DoubleSide }));
+}
+
+export function headMaterial(type: HeadType) {
+  return cached(`head-${type}`, () => {
+    switch (type) {
+      case 'coated':
+        return new THREE.MeshStandardMaterial({ color: '#f4f2ec', map: coatedColorTex(), roughness: 0.9, bumpMap: coatedTex(), bumpScale: 0.5, side: THREE.DoubleSide });
+      case 'black':
+        return new THREE.MeshPhysicalMaterial({ color: '#0b0b0c', roughness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.25, side: THREE.DoubleSide });
+      case 'calf':
+        return new THREE.MeshStandardMaterial({ color: '#ffffff', map: calfTex(), roughness: 0.8, side: THREE.DoubleSide });
+      default:
+        // クリア / センタードット（ドットは別メッシュ）
+        return new THREE.MeshPhysicalMaterial({
+          color: '#e6eef2', roughness: 0.06, transparent: true, opacity: 0.24, envMapIntensity: 0.3,
+          clearcoat: 1, clearcoatRoughness: 0.05, depthWrite: false, side: THREE.DoubleSide,
+        });
+    }
+  });
+}
+
+export function dotMaterial() {
+  return cached('dot', () => new THREE.MeshPhysicalMaterial({ color: '#0a0a0b', roughness: 0.25, clearcoat: 0.8, side: THREE.DoubleSide }));
+}
+
+const CYMBAL: Record<CymbalFinish, { color: string; roughness: number; bump: number; aniso: number }> = {
+  standard: { color: '#e2bb6c', roughness: 0.36, bump: 0.9, aniso: 0.75 },
+  brilliant: { color: '#f3c865', roughness: 0.12, bump: 0.25, aniso: 0.5 },
+  dry: { color: '#a08a62', roughness: 0.75, bump: 1.6, aniso: 0.2 },
+};
+
+export function cymbalMaterial(finish: CymbalFinish) {
+  return cached(`cymbal-${finish}`, () => {
+    const spec = CYMBAL[finish];
+    const map = cymbalTex(finish);
+    return new THREE.MeshPhysicalMaterial({
+      color: spec.color, metalness: 1, roughness: spec.roughness,
+      map, bumpMap: map, bumpScale: spec.bump, roughnessMap: map,
+      anisotropy: spec.aniso, anisotropyRotation: Math.PI / 2,
+      side: THREE.DoubleSide,
+    });
+  });
+}
+
+/** フローリング（約 2m 角のタイル）。色は material.color で乗算。 */
+export function plankTexture() {
+  const t = tex('planks', 1024, 1024, true, (c, w, h) => {
+    const r = rng(61);
+    const rows = 10, rh = h / rows;
+    for (let i = 0; i < rows; i++) {
+      const joints = [0, ...Array.from({ length: 1 + Math.floor(r() * 2) }, () => r() * w).sort((a, b) => a - b), w];
+      for (let j = 0; j < joints.length - 1; j++) {
+        const g = 178 + Math.floor(r() * 62);
+        c.fillStyle = `rgb(${g},${g - 6},${g - 14})`;
+        c.fillRect(joints[j], i * rh, joints[j + 1] - joints[j], rh);
+        for (let k = 0; k < 26; k++) {
+          c.strokeStyle = `rgba(60,35,15,${0.03 + r() * 0.08})`;
+          c.lineWidth = 0.5 + r() * 1.5;
+          const y = i * rh + r() * rh;
+          c.beginPath();
+          c.moveTo(joints[j], y);
+          c.bezierCurveTo(joints[j] + 80, y + (r() - 0.5) * 8, joints[j + 1] - 80, y + (r() - 0.5) * 8, joints[j + 1], y + (r() - 0.5) * 4);
+          c.stroke();
+        }
+        c.fillStyle = 'rgba(20,12,6,0.55)';
+        c.fillRect(joints[j], i * rh, 1.5, rh);
+      }
+      c.fillStyle = 'rgba(20,12,6,0.6)';
+      c.fillRect(0, i * rh, w, 1.5);
+    }
+  });
+  t.repeat.set(30, 30);
+  return t;
+}
+
+/** コンクリート床のムラ（色と粗さの両方に使う） */
+export function concreteTexture() {
+  const t = tex('concrete', 1024, 1024, true, (c, w, h) => {
+    const r = rng(67);
+    c.fillStyle = '#c4c4c4';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 260; i++) {
+      const x = r() * w, y = r() * h, rad = 40 + r() * 220;
+      const g = c.createRadialGradient(x, y, 0, x, y, rad);
+      g.addColorStop(0, r() < 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.045)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g;
+      // 端でつながるように 4 方向へ複製
+      for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) c.fillRect(x - rad + ox, y - rad + oy, rad * 2, rad * 2);
+    }
+    for (let i = 0; i < 9000; i++) {
+      c.fillStyle = `rgba(${r() < 0.5 ? 0 : 255},${r() < 0.5 ? 0 : 255},${r() < 0.5 ? 0 : 255},0.05)`;
+      c.fillRect(r() * w, r() * h, 1.5, 1.5);
+    }
+  });
+  t.repeat.set(12, 12);
+  return t;
+}
+
+/** ドラムラグ（毛足のノイズ + 縁取り）。色は material.color で乗算。 */
+export function rugTexture() {
+  return tex('rug', 1024, 1024, true, (c, w, h) => {
+    const r = rng(71);
+    c.fillStyle = '#cfcfcf';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 60000; i++) {
+      const g = r() < 0.5 ? 0 : 255;
+      c.fillStyle = `rgba(${g},${g},${g},${0.04 + r() * 0.1})`;
+      c.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r() * 2);
+    }
+    c.strokeStyle = 'rgba(255,255,255,0.5)';
+    c.lineWidth = 10;
+    c.strokeRect(46, 46, w - 92, h - 92);
+    c.strokeStyle = 'rgba(0,0,0,0.45)';
+    c.lineWidth = 26;
+    c.strokeRect(13, 13, w - 26, h - 26);
+  });
+}
+
+function flakeNormalTex() {
+  const t = tex('flake-normal', 512, 512, false, (c, w, h) => {
+    const r = rng(73);
+    const img = c.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) {
+      img.data[i * 4] = 128 + (r() - 0.5) * 150;
+      img.data[i * 4 + 1] = 128 + (r() - 0.5) * 150;
+      img.data[i * 4 + 2] = 255;
+      img.data[i * 4 + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+  });
+  t.repeat.set(8, 3);
+  return t;
+}

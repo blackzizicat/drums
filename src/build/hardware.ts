@@ -1,0 +1,124 @@
+import * as THREE from 'three';
+import { THRONE } from '../model';
+import { Bag, ball, cyl, plank, rod, v } from './geo';
+import { leatherMaterial, rubberMaterial, standMaterial } from './materials';
+
+// スタンド類はすべてワールド座標で組み立てる（床は y=0）。
+
+/** 締め付け部（カラー + 蝶ボルト）。dir はボルトの出る水平方向（ラジアン）。 */
+function clampJoint(bag: Bag, p: THREE.Vector3, tubeR: number, dir: number) {
+  const chrome = standMaterial();
+  const dx = Math.cos(dir), dz = Math.sin(dir);
+  bag.add(chrome, cyl(p, tubeR + 0.0055, 0.03));
+  const tip = v(p.x + dx * (tubeR + 0.03), p.y, p.z + dz * (tubeR + 0.03));
+  bag.add(chrome, rod(v(p.x + dx * tubeR, p.y, p.z + dz * tubeR), tip, 0.0032, 8));
+  // 蝶ナットの羽
+  bag.add(chrome, plank(v(tip.x, tip.y - 0.013, tip.z), v(tip.x, tip.y + 0.013, tip.z), 0.004, 0.012).applyMatrix4(
+    new THREE.Matrix4().makeTranslation(tip.x, tip.y, tip.z).multiply(new THREE.Matrix4().makeRotationY(-dir)).multiply(new THREE.Matrix4().makeTranslation(-tip.x, -tip.y, -tip.z)),
+  ));
+}
+
+/** ダブルレッグの三脚 */
+export function tripod(bag: Bag, base: THREE.Vector3, hubY: number, spread: number, phase = 0) {
+  const chrome = standMaterial();
+  const rubber = rubberMaterial();
+  const hub = v(base.x, hubY, base.z);
+  const lower = v(base.x, Math.max(0.05, hubY * 0.3), base.z);
+  for (let k = 0; k < 3; k++) {
+    const a = phase + (k * Math.PI * 2) / 3;
+    const foot = v(base.x + Math.cos(a) * spread, 0.016, base.z + Math.sin(a) * spread);
+    const side = v(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(0.0075); // 脚の左右
+    for (const s of [1, -1]) {
+      const off = side.clone().multiplyScalar(s);
+      bag.add(chrome, rod(hub.clone().add(off), foot.clone().add(off), 0.0036, 8));
+      bag.add(chrome, rod(lower.clone().add(off), hub.clone().lerp(foot, 0.55).add(off), 0.003, 8));
+    }
+    // 脚先のゴム足
+    const boot = new THREE.CapsuleGeometry(0.014, 0.022, 4, 10);
+    boot.rotateZ(Math.PI / 2);
+    boot.rotateY(-a);
+    boot.translate(foot.x, 0.014, foot.z);
+    bag.add(rubber, boot);
+  }
+  clampJoint(bag, hub, 0.012, phase + Math.PI / 3);
+  bag.add(chrome, cyl(lower, 0.017, 0.028));
+}
+
+/** ブームスタンド: base に三脚を立て、attach までブームを伸ばす */
+export function boomStand(bag: Bag, base: THREE.Vector3, attach: THREE.Vector3, phase = 0) {
+  const chrome = standMaterial();
+  const topY = Math.max(0.4, attach.y - 0.12);
+  const hubY = Math.min(0.34, topY - 0.08);
+  tripod(bag, base, hubY, 0.3, phase);
+  const midY = Math.min(topY, Math.max(hubY + 0.1, topY * 0.6));
+  bag.add(chrome, rod(v(base.x, 0.05, base.z), v(base.x, midY, base.z), 0.012, 20));
+  bag.add(chrome, rod(v(base.x, midY - 0.02, base.z), v(base.x, topY, base.z), 0.009, 20));
+  clampJoint(bag, v(base.x, midY, base.z), 0.012, phase + Math.PI);
+  const top = v(base.x, topY, base.z);
+  // ブームの支点（ギア式ティルター）: ブームと直交する水平軸の円盤
+  const horiz = v(attach.x - top.x, 0, attach.z - top.z);
+  const dir = Math.atan2(horiz.z, horiz.x);
+  const axis = v(-Math.sin(dir), 0, Math.cos(dir));
+  bag.add(chrome, rod(top.clone().addScaledVector(axis, -0.013), top.clone().addScaledVector(axis, 0.013), 0.021, 24));
+  bag.add(chrome, rod(top.clone().addScaledVector(axis, 0.013), top.clone().addScaledVector(axis, 0.04), 0.0035, 8));
+  bag.add(chrome, ball(top.clone().addScaledVector(axis, 0.043), 0.008));
+  // ブームは支点の反対側にも少し伸ばす
+  const back = top.clone().add(top.clone().sub(attach).normalize().multiplyScalar(0.1));
+  bag.add(chrome, rod(back, attach, 0.006));
+  bag.add(rubberMaterial(), ball(back, 0.0075));
+  bag.add(chrome, ball(attach, 0.011));
+}
+
+/**
+ * ペダル。M のローカル座標: 原点=つま先側の支柱位置(床)、-Z=奏者（かかと）方向。
+ * kick=true でビーターとフレームを付ける。
+ */
+export function pedal(bag: Bag, M: THREE.Matrix4, opts: { kick: boolean; beaterY?: number }) {
+  const chrome = standMaterial();
+  const rubber = rubberMaterial();
+  const local = new Bag();
+  const len = 0.27;
+  const toe = v(0, 0.075, -0.04);
+  const heel = v(0, 0.02, -0.04 - len);
+  local.add(chrome, plank(heel, toe, 0.085, 0.008));
+  local.add(chrome, plank(v(0, 0.012, heel.z - 0.065), v(0, 0.02, heel.z), 0.085, 0.012));
+  local.add(rubber, new THREE.BoxGeometry(0.1, 0.005, len + 0.14).translate(0, 0.0035, -0.04 - len / 2 - 0.02));
+  if (opts.kick) {
+    const axleY = 0.21;
+    for (const s of [1, -1]) local.add(chrome, rod(v(s * 0.055, 0.005, -0.03), v(s * 0.055, axleY, -0.03), 0.007));
+    local.add(chrome, rod(v(-0.06, axleY, -0.03), v(0.06, axleY, -0.03), 0.006));
+    local.add(chrome, cyl(v(0, axleY, -0.03), 0.02, 0.016).rotateZ(0));
+    local.add(chrome, rod(toe, v(0, axleY - 0.01, -0.045), 0.004, 8)); // チェーン
+    const by = opts.beaterY ?? 0.4;
+    const tip = v(0, by, -0.022);
+    local.add(chrome, rod(v(0, axleY, -0.03), v(0, by + 0.01, -0.03), 0.0035, 8));
+    const felt = new THREE.CylinderGeometry(0.026, 0.026, 0.034, 20);
+    felt.rotateX(Math.PI / 2);
+    felt.translate(tip.x, tip.y, tip.z);
+    local.add(leatherMaterial(), felt);
+  } else {
+    local.add(chrome, rod(toe, v(0, 0.2, 0), 0.004, 8));
+  }
+  const g = new THREE.Group();
+  local.flush(g);
+  for (const child of g.children as THREE.Mesh[]) bag.add(child.material as THREE.Material, child.geometry, M);
+}
+
+/** ドラムスローン（固定の飾り） */
+export function buildThrone() {
+  const bag = new Bag();
+  const chrome = standMaterial();
+  const base = v(THRONE.x, 0, THRONE.z);
+  const seatY = 0.5;
+  tripod(bag, base, 0.27, 0.28, Math.PI / 2);
+  bag.add(chrome, rod(v(base.x, 0.06, base.z), v(base.x, seatY - 0.05, base.z), 0.014, 16));
+  const cushion = new THREE.LatheGeometry(
+    [[0, -0.04], [0.15, -0.04], [0.172, -0.028], [0.178, 0], [0.17, 0.028], [0.14, 0.04], [0, 0.043]].map(([r, y]) => new THREE.Vector2(r, y)),
+    48,
+  );
+  cushion.translate(base.x, seatY, base.z);
+  bag.add(leatherMaterial(), cushion);
+  const g = new THREE.Group();
+  bag.flush(g);
+  return g;
+}

@@ -1,0 +1,245 @@
+import * as THREE from 'three';
+import { INCH, THRONE, type DrumItem, type Kit, type KitItem } from './model';
+import { buildCymbalBody, cymbalHeight } from './build/cymbal';
+import { FLOOR_LEG_PHASE, buildDrumBody } from './build/drum';
+import { Bag, ball, cyl, disposeTree, rod, v } from './build/geo';
+import { boomStand, pedal, tripod } from './build/hardware';
+import { rubberMaterial, standMaterial } from './build/materials';
+
+const RAD = Math.PI / 180;
+const KICK_LIFT = 0.016;
+
+interface Node {
+  root: THREE.Group; // 床上の位置 + 向き
+  tilt: THREE.Group; // 高さ + 傾き。この中が本体
+  stand: THREE.Group; // スタンド類（ワールド座標）
+}
+
+/** Kit データ → 3D オブジェクト。パーツ単位で作り直せる。 */
+export class KitView {
+  readonly group = new THREE.Group();
+  private nodes = new Map<string, Node>();
+
+  constructor(public kit: Kit) {}
+
+  rebuildAll() {
+    for (const id of [...this.nodes.keys()]) this.remove(id);
+    for (const item of this.kit.items) this.build(item);
+  }
+
+  rebuildItem(id: string) {
+    const item = this.kit.items.find((i) => i.id === id);
+    this.remove(id);
+    if (item) this.build(item);
+  }
+
+  remove(id: string) {
+    const node = this.nodes.get(id);
+    if (!node) return;
+    for (const g of [node.root, node.stand]) {
+      disposeTree(g);
+      this.group.remove(g);
+    }
+    this.nodes.delete(id);
+  }
+
+  /** レイが当たったパーツの id */
+  pick(raycaster: THREE.Raycaster): string | null {
+    return this.pickHit(raycaster)?.id ?? null;
+  }
+
+  /** レイが当たったパーツの id と、当たった位置 */
+  pickHit(raycaster: THREE.Raycaster): { id: string; point: THREE.Vector3 } | null {
+    const hit = raycaster.intersectObjects(this.group.children, true)[0];
+    const id = hit ? this.ownerOf(hit.object) : null;
+    return hit && id ? { id, point: hit.point.clone() } : null;
+  }
+
+  /** クローズアップ用の注視球（本体のみ） */
+  focusSphere(id: string): THREE.Sphere | null {
+    const node = this.nodes.get(id);
+    if (!node) return null;
+    return new THREE.Box3().setFromObject(node.tilt).getBoundingSphere(new THREE.Sphere());
+  }
+
+  /** from から見たとき、パーツ id が他のパーツに隠れる度合い（0〜5） */
+  occlusion(id: string, from: THREE.Vector3, sphere: THREE.Sphere) {
+    const fwd = sphere.center.clone().sub(from).normalize();
+    const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+    const up = new THREE.Vector3().crossVectors(right, fwd);
+    const r = sphere.radius * 0.55;
+    const targets = [
+      sphere.center.clone(),
+      sphere.center.clone().addScaledVector(right, r),
+      sphere.center.clone().addScaledVector(right, -r),
+      sphere.center.clone().addScaledVector(up, r),
+      sphere.center.clone().addScaledVector(up, -r),
+    ];
+    const ray = new THREE.Raycaster();
+    let blocked = 0;
+    for (const t of targets) {
+      const dir = t.clone().sub(from);
+      const len = dir.length();
+      ray.set(from, dir.normalize());
+      ray.far = len - sphere.radius * 0.5;
+      const hit = ray.intersectObjects(this.group.children, true)[0];
+      if (hit && this.ownerOf(hit.object) !== id) blocked += 1;
+    }
+    return blocked;
+  }
+
+  private ownerOf(o: THREE.Object3D | null): string | null {
+    while (o) {
+      if (o.userData.itemId) return o.userData.itemId as string;
+      o = o.parent;
+    }
+    return null;
+  }
+
+  private build(item: KitItem) {
+    const root = new THREE.Group();
+    const tilt = new THREE.Group();
+    const stand = new THREE.Group();
+    root.userData.itemId = stand.userData.itemId = item.id;
+    root.position.set(item.x, 0, item.z);
+    root.rotation.y = item.yaw * RAD;
+    root.add(tilt);
+
+    if (item.type === 'drum') {
+      const { body, R, D } = buildDrumBody(item, this.kit);
+      if (item.kind === 'kick') {
+        // 寝かせて、打面を奏者側(-Z)へ。胴の中心を配置点に合わせる
+        body.rotation.x = -Math.PI / 2;
+        body.position.z = -D / 2;
+        tilt.position.y = R + KICK_LIFT;
+      } else {
+        tilt.position.y = item.height;
+        tilt.rotation.x = -item.tilt * RAD;
+      }
+      tilt.add(body);
+    } else {
+      tilt.position.y = item.height;
+      tilt.rotation.x = item.kind === 'hihat' ? 0 : -item.tilt * RAD;
+      tilt.add(buildCymbalBody(item).body);
+    }
+
+    this.group.add(root, stand);
+    root.updateMatrixWorld(true);
+    const node = { root, tilt, stand };
+    this.buildStand(item, node);
+    this.nodes.set(item.id, node);
+  }
+
+  private buildStand(item: KitItem, node: Node) {
+    const bag = new Bag();
+    const chrome = standMaterial();
+    const rubber = rubberMaterial();
+    const rootW = (x: number, y: number, z: number) => v(x, y, z).applyMatrix4(node.root.matrixWorld);
+    const bodyW = (x: number, y: number, z: number) => v(x, y, z).applyMatrix4(node.tilt.matrixWorld);
+    const yaw = item.yaw * RAD;
+
+    if (item.type === 'cymbal') {
+      if (item.kind === 'hihat') {
+        const h = cymbalHeight(item.kind, item.diameter);
+        const base = v(item.x, 0, item.z);
+        const cupY = item.height - 2 * h - 0.02;
+        tripod(bag, base, 0.3, 0.25, -yaw + Math.PI / 6);
+        bag.add(chrome, rod(v(base.x, 0.03, base.z), v(base.x, cupY, base.z), 0.012, 16));
+        bag.add(chrome, cyl(v(base.x, cupY, base.z), 0.022, 0.012));
+        bag.add(chrome, rod(v(base.x, cupY, base.z), v(base.x, item.height + 0.12, base.z), 0.0035, 8));
+        pedal(bag, node.root.matrixWorld, { kick: false });
+      } else {
+        const attach = bodyW(0, -0.04, 0);
+        boomStand(bag, standFoot(attach, 0.3), attach, yaw);
+      }
+    } else if (item.kind === 'kick') {
+      const R = (item.diameter * INCH) / 2;
+      const D = item.depth * INCH;
+      const cy = R + KICK_LIFT;
+      for (const s of [1, -1]) {
+        const a = rootW(s * (R + 0.012), cy - R * 0.25, D / 2 - 0.11);
+        const b = rootW(s * (R + 0.17), 0.012, D / 2 + 0.05);
+        bag.add(chrome, rod(a, b, 0.0065));
+        bag.add(rubber, ball(b, 0.014));
+      }
+      const M = node.root.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, -D / 2 - 0.03));
+      pedal(bag, M, { kick: true, beaterY: Math.min(cy, 0.42) });
+    } else if (item.kind === 'snare') {
+      const R = (item.diameter * INCH) / 2;
+      const D = item.depth * INCH;
+      const hub = bodyW(0, -D - 0.09, 0);
+      const base = v(hub.x, 0, hub.z);
+      tripod(bag, base, Math.max(0.1, Math.min(0.26, hub.y - 0.06)), 0.27, yaw);
+      bag.add(chrome, rod(v(base.x, 0.04, base.z), hub, 0.011, 16));
+      bag.add(chrome, ball(hub, 0.02));
+      for (let k = 0; k < 3; k++) {
+        const a = Math.PI / 6 + (k * Math.PI * 2) / 3;
+        const c = Math.cos(a) * (R + 0.016), s = Math.sin(a) * (R + 0.016);
+        const p1 = bodyW(c, -D - 0.024, s);
+        const p2 = bodyW(c, -D + 0.012, s);
+        bag.add(chrome, rod(hub, p1, 0.005, 8));
+        bag.add(rubber, rod(p1, p2, 0.007, 10));
+      }
+    } else if (item.kind === 'tom') {
+      const R = (item.diameter * INCH) / 2;
+      const D = item.depth * INCH;
+      const attach = bodyW(0, -D / 2, R + 0.03);
+      const kick = kickMountFor(this.kit, item);
+      if (kick) {
+        // バスドラムのタムホルダーから生やす
+        const kr = (kick.diameter * INCH) / 2;
+        const top = kr * 2 + KICK_LIFT - 0.004;
+        const dx = attach.x - kick.x;
+        const post = v(kick.x + Math.sign(dx) * Math.min(Math.abs(dx), 0.05), top, kick.z);
+        const elbow = v(post.x, Math.max(attach.y, top + 0.06), post.z);
+        bag.add(chrome, cyl(v(post.x, top + 0.006, post.z), 0.032, 0.014));
+        bag.add(chrome, rod(post, elbow, 0.011, 16));
+        bag.add(chrome, ball(elbow, 0.016));
+        bag.add(chrome, rod(elbow, attach, 0.0065));
+        bag.add(chrome, ball(attach, 0.012));
+      } else {
+        boomStand(bag, standFoot(attach, 0.3), attach, yaw);
+      }
+    } else {
+      // フロアタムの 3 本脚
+      const R = (item.diameter * INCH) / 2;
+      const D = item.depth * INCH;
+      const center = bodyW(0, -D * 0.45, 0);
+      for (let k = 0; k < 3; k++) {
+        const a = FLOOR_LEG_PHASE + (k * Math.PI * 2) / 3;
+        const p = bodyW(Math.cos(a) * (R + 0.03), -D * 0.45, -Math.sin(a) * (R + 0.03));
+        const out = v(p.x - center.x, 0, p.z - center.z).normalize();
+        const knee = v(p.x, Math.min(0.16, p.y - 0.02), p.z);
+        const foot = v(p.x + out.x * 0.075, 0.014, p.z + out.z * 0.075);
+        bag.add(chrome, rod(v(p.x, p.y + 0.09, p.z), knee, 0.0055));
+        bag.add(chrome, rod(knee, foot, 0.0055));
+        bag.add(rubber, ball(foot, 0.016, 0.85));
+      }
+    }
+    bag.flush(node.stand);
+  }
+
+}
+
+/** タムを載せるバスドラム（近くにあれば）。なければ単独スタンドになる。 */
+export function kickMountFor(kit: Kit, tom: DrumItem): DrumItem | null {
+  let best: DrumItem | null = null;
+  let bestD = 0.45;
+  for (const i of kit.items) {
+    if (i.type !== 'drum' || i.kind !== 'kick') continue;
+    const d = Math.hypot(i.x - tom.x, i.z - tom.z);
+    if (d < bestD) {
+      best = i;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** 奏者から見て外側へ dist だけ離れた床上の点（スタンドの足元） */
+export function standFoot(p: THREE.Vector3, dist: number) {
+  const d = v(p.x - THRONE.x, 0, p.z - (THRONE.z + 0.5));
+  if (d.lengthSq() < 1e-4) d.set(0, 0, 1);
+  d.normalize().multiplyScalar(dist);
+  return v(p.x + d.x, 0, p.z + d.z);
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Drum Garage</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="ui"></div>
+    <div id="boot">キットを準備中…</div>
+    <div id="rotate-hint">端末を横向きにしてください</div>
+    <script>
+      // 起動時の致命的なエラー（WebGL 非対応など）を真っ暗な画面のままにしない
+      function showFatal(msg) {
+        var el = document.getElementById('fatal') || document.body.appendChild(document.createElement('pre'));
+        el.id = 'fatal';
+        el.textContent = '起動に失敗しました\n' + msg;
+      }
+      window.addEventListener('error', function (e) { showFatal(e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno); });
+      window.addEventListener('unhandledrejection', function (e) { showFatal(String(e.reason && e.reason.stack || e.reason)); });
+    </script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
