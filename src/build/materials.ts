@@ -409,10 +409,6 @@ export function shellMaterial(color: string, finish: ShellFinish) {
 }
 
 /** バスドラムの木製フープ。木目系の塗装ならメイプル地、それ以外は黒のラッカー。 */
-export function kickHoopMaterial(finish: ShellFinish) {
-  return finish === 'wood' || finish === 'burst' ? shellMaterial('#d9b47c', 'wood') : shellMaterial('#0b0b0d', 'gloss');
-}
-
 /** スナッピーのワイヤー。length はワイヤー 1 本の長さ（m）で、巻きのピッチ約 1mm に合わせて貼る。 */
 export function snareWireMaterial(length: number) {
   const key = `snare-wire-${Math.round(length * 1000)}`;

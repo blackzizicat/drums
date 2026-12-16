@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { INCH, type DrumItem, type DrumKind, type Kit } from '../model';
 import { Bag, ringM } from './geo';
 import {
-  badgeMaterial, dotMaterial, hardwareMaterial, headMaterial, innerShellMaterial, kickHoopMaterial, rubberMaterial,
+  badgeMaterial, dotMaterial, feltMaterial, hardwareMaterial, headMaterial, innerShellMaterial, rubberMaterial,
   shellMaterial, snareMetalMaterial, snareWireMaterial,
 } from './materials';
 
@@ -122,6 +122,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const bag = new Bag();
   const metal = hardwareMaterial(kit.hardware);
   const rubber = rubberMaterial();
+  const felt = feltMaterial();
   const head = headMaterial(item.head);
   const kitShell = shellMaterial(kit.shell.color, kit.shell.finish);
   const shell = metalShell ? snareMetalMaterial(snareShell) : snareShell === 'wood' ? shellMaterial('#c8975a', 'wood') : kitShell;
@@ -168,11 +169,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       bag.add(dotMaterial(), dot);
     }
     if (isKick) {
-      // 木製フープ + キットの色のインレイ
-      bag.add(kickHoopMaterial(kit.shell.finish), lathe(R, y0, side, WOOD_HOOP));
-      const inlay = new THREE.CylinderGeometry(R + 0.01625, R + 0.01625, 0.017, 128, 1, true);
-      inlay.translate(0, y0 - side * 0.007, 0);
-      bag.add(kitShell, inlay);
+      // DW Collector's は胴と同じ仕上げの木製フープ（"matching wood bass drum hoops"）
+      bag.add(kitShell, lathe(R, y0, side, WOOD_HOOP));
     } else {
       bag.add(metal, lathe(R, y0, side, steelHoop(item.diameter <= 10 ? 0.0016 : 0.0023)));
     }
@@ -203,12 +201,12 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     for (const side of [1, -1] as const) {
       const y = (d: number) => (side === 1 ? -d : -D + d); // ヘッド面からの距離 → y
       if (isKick) {
-        // フープに掛かるクロー
-        bag.add(metal, rbox(0.024, 0.006, 0.02), ringM(a, R + 0.0125, y(-0.015)));
-        bag.add(metal, rbox(0.006, 0.012, 0.02), ringM(a, R + 0.0035, y(-0.007)));
-        bag.add(metal, rbox(0.008, 0.046, 0.022), ringM(a, R + 0.021, y(0.008)));
+        // フープに掛かるダイキャストのクロー。DW の部品は長さ 2-1/4"・幅 2"、裏にフェルト
+        bag.add(metal, rbox(0.026, 0.006, 0.051, 0.0025), ringM(a, R + 0.0125, y(-0.015)));
+        bag.add(metal, rbox(0.006, 0.012, 0.04, 0.002), ringM(a, R + 0.0035, y(-0.007)));
+        bag.add(metal, rbox(0.009, 0.05, 0.02), ringM(a, R + 0.021, y(0.0105)));
         bag.fine(() => {
-          bag.add(rubber, rbox(0.0262, 0.0016, 0.0215, 0.0006), ringM(a, R + 0.0125, y(-0.0118))); // フープを傷めないゴム
+          bag.add(felt, rbox(0.0262, 0.0016, 0.05, 0.0006), ringM(a, R + 0.0125, y(-0.0118))); // フェルトの当て
           // T 字のテンションロッド（手で回す取っ手）
           bag.add(metal, new THREE.CylinderGeometry(0.0036, 0.0036, 0.009, 4), ringM(a, rodR, y(-0.0225)));
           bag.add(metal, new THREE.CylinderGeometry(0.0032, 0.0032, 0.012, 10), ringM(a, rodR, y(-0.033)));
@@ -327,11 +325,16 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     patch.rotateX(-Math.PI / 2);
     patch.translate(0, 0.0024, Math.min(0, 0.42 - (R + 0.016)));
     bag.add(dotMaterial(), patch);
-    // スパーのブラケット
-    // スパーのブラケット（左右の側面、中心より少し下）
+    // スパーのブラケット（左右の側面、中心より少し下）。DW の部品のネジ穴は横 2-1/2"・縦 1-3/4" 間隔
     for (const a of [Math.asin(0.25), Math.PI - Math.asin(0.25)]) {
-      bag.add(metal, lugBody(1.7, 1.2), ringM(a, Rs, -D + 0.11));
-      bag.add(rubber, lugGasket(1.2), ringM(a, Rs - 0.0002, -D + 0.11));
+      bag.add(metal, rbox(0.012, 0.078, 0.058, 0.005), ringM(a, Rs + 0.006, -D + 0.11));
+      bag.add(rubber, rbox(0.0012, 0.082, 0.062, 0.0005), ringM(a, Rs + 0.0002, -D + 0.11));
+      bag.add(metal, new THREE.CylinderGeometry(0.012, 0.012, 0.03, 20).rotateZ(Math.PI / 2), ringM(a, Rs + 0.022, -D + 0.11)); // スパーの受け
+      bag.fine(() => {
+        for (const [dy, dz] of [[-0.0318, -0.0222], [-0.0318, 0.0222], [0.0318, -0.0222], [0.0318, 0.0222]]) {
+          bag.add(metal, new THREE.CylinderGeometry(0.0035, 0.0035, 0.002, 12).rotateZ(Math.PI / 2), ringM(a, Rs + 0.0125, -D + 0.11 + dy).multiply(new THREE.Matrix4().makeTranslation(0, 0, dz)));
+        }
+      });
     }
   }
 

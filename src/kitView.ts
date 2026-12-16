@@ -194,9 +194,13 @@ export class KitView {
       const D = item.depth * INCH;
       const cy = R + KICK_LIFT;
       for (const s of [1, -1]) {
+        // 伸縮式のスパー: 太い外筒から細い内棒が伸び、継ぎ目を蝶ボルトで留める
         const a = rootW(s * (R + 0.012), cy - R * 0.25, D / 2 - 0.11);
         const b = rootW(s * (R + 0.17), 0.012, D / 2 + 0.05);
-        bag.add(chrome, rod(a, b, 0.0065));
+        const m = a.clone().lerp(b, 0.42);
+        bag.add(chrome, rod(a, m, 0.0095, 16));
+        bag.add(chrome, rod(m, b, 0.0063, 12));
+        bag.add(chrome, rod(m.clone().lerp(a, 0.06), m, 0.0118, 16));
         bag.add(rubber, ball(b, 0.014));
       }
       const M = node.root.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, -D / 2 - 0.03));
