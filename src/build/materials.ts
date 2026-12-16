@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REAL } from '../assets';
 import type { CymbalFinish, HardwareFinish, HeadType, ShellFinish } from '../model';
 
 // テクスチャはすべて端末上で Canvas から手続き生成する（外部アセット・通信なし）。
@@ -77,7 +78,19 @@ function drawWood(c: CanvasRenderingContext2D, w: number, h: number, seed: numbe
   }
 }
 
+/** 実写の木目（あれば）。胴を一周する向きに貼る。 */
+function veneerTex() {
+  const set = REAL.textures.veneer;
+  if (!set) return null;
+  const t = set.map.clone();
+  t.repeat.set(3, 1);
+  t.needsUpdate = true;
+  return t;
+}
+
 function woodTex() {
+  const real = veneerTex();
+  if (real) return real;
   return tex('wood', 2048, 1024, true, (c, w, h) => drawWood(c, w, h, 7));
 }
 
@@ -276,6 +289,8 @@ export function shellMaterial(color: string, finish: ShellFinish) {
       m.clearcoatRoughness = 0.5;
     } else if (finish === 'wood') {
       m.map = woodTex();
+      // 実写の木目は元から色が付いているので、塗装色は薄く重ねる
+      if (REAL.textures.veneer) m.color.lerp(new THREE.Color('#ffffff'), 0.55);
       m.roughness = 0.5;
       m.clearcoat = 0.85;
       m.clearcoatRoughness = 0.08;

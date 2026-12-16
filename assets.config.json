@@ -1,0 +1,10 @@
+{
+  "resolution": "2k",
+  "hdri": { "id": "studio_small_09", "rotation": 0, "intensity": 1 },
+  "textures": {
+    "floorWood": { "id": "oak_wood_planks", "size": 1.2 },
+    "floorConcrete": { "id": "concrete_floor_02", "size": 2.0 },
+    "rug": { "id": "dirty_carpet", "size": 0.6 },
+    "veneer": { "id": "ash_veneer", "size": 1.0 }
+  }
+}

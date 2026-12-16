@@ -4,7 +4,10 @@ import { KitView } from './kitView';
 import { createItem, faceThrone, itemTitle, loadKit, placementLimits, presetKit, saveKit, clamp, type Kit, type KitItem } from './model';
 import { BACKDROPS, Stage } from './stage';
 import { UI } from './ui';
+import { loadRealAssets } from './assets';
 
+// 実写素材（HDRI・テクスチャ）を先に読み込む。無ければ手続き生成の素材で動く。
+await loadRealAssets();
 const stage = new Stage(document.getElementById('stage') as HTMLCanvasElement);
 let kit: Kit = loadKit() ?? presetKit();
 const view = new KitView(kit);

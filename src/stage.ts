@@ -7,6 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { buildThrone } from './build/hardware';
 import { concreteTexture, plankTexture, rugTexture } from './build/materials';
+import { REAL, applySet } from './assets';
 
 export type CameraPreset = 'quarter' | 'front' | 'player' | 'top';
 
@@ -65,6 +66,14 @@ function studioEnvironment(renderer: THREE.WebGLRenderer) {
       (mesh.material as THREE.Material).dispose();
     }
   });
+  return tex;
+}
+
+/** 実写の HDRI を映り込み用の環境マップにする */
+function realEnvironment(renderer: THREE.WebGLRenderer, hdr: THREE.DataTexture) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const tex = pmrem.fromEquirectangular(hdr).texture;
+  pmrem.dispose();
   return tex;
 }
 
@@ -129,7 +138,12 @@ export class Stage {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    this.scene.environment = studioEnvironment(r);
+    this.scene.environment = REAL.env ? realEnvironment(r, REAL.env) : studioEnvironment(r);
+    this.scene.environmentRotation.y = REAL.envRotation;
+    if (REAL.textures.rug) {
+      applySet(this.rugMat, REAL.textures.rug, 2.7, 2.3);
+      this.rugMat.bumpMap = null;
+    }
 
     // 後処理: MSAA → 接地の陰影(GTAO) → 周辺減光 → トーンマッピング
     this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
@@ -195,12 +209,24 @@ export class Stage {
     const b = BACKDROPS[id] ?? BACKDROPS.studio;
     this.scene.background = new THREE.Color(b.bg);
     this.scene.fog = new THREE.Fog(b.bg, 4.5, 13);
-    this.scene.environmentIntensity = b.env;
+    this.scene.environmentIntensity = b.env * (REAL.env ? REAL.envIntensity : 1);
     this.floorMat.color.set(b.floor);
     this.floorMat.roughness = b.floorRough;
-    this.floorMat.map = b.wood ? this.planks : b.plain ? null : this.concrete;
+    // 実写テクスチャがあればそれを使い、なければ手続き生成のものへ戻す
+    const real = b.wood ? REAL.textures.floorWood : b.plain ? undefined : REAL.textures.floorConcrete;
+    if (real) {
+      applySet(this.floorMat, real, 60); // 床は半径 30m の円
+      this.floorMat.roughness = 1; // 粗さはテクスチャ側に任せる
+      this.floorMat.color.set(b.wood ? '#ffffff' : b.floor).lerp(new THREE.Color('#ffffff'), 0.6);
+    } else {
+      this.floorMat.map = b.wood ? this.planks : b.plain ? null : this.concrete;
+      this.floorMat.normalMap = null;
+      this.floorMat.roughnessMap = null;
+    }
     this.floorMat.needsUpdate = true;
+    // 実写のラグは元の色を生かし、背景ごとの色味を半分だけ重ねる
     this.rugMat.color.set(b.rug);
+    if (REAL.textures.rug) this.rugMat.color.lerp(new THREE.Color('#ffffff'), 0.5);
     this.key.intensity = b.key;
     this.spots.visible = !!b.spots;
   }

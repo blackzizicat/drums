@@ -7,7 +7,8 @@
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "ios": "npm run build && cap sync ios && cap open ios"
+    "ios": "npm run build && cap sync ios && cap open ios",
+    "assets": "node scripts/fetch-assets.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^8.6.2",
