@@ -5,37 +5,58 @@ const Y = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 const ONE = new THREE.Vector3(1, 1, 1);
 
-/** マテリアルごとにジオメトリを集め、最後に 1 メッシュへまとめる（描画コール削減） */
+/**
+ * マテリアルごとにジオメトリを集め、最後に 1 メッシュへまとめる（描画コール削減）。
+ * fine() の中で足した部品（ネジ・ナットなどの小物）は別メッシュにし、userData.fine を付ける。
+ * 遠くから見ているときはそれだけを隠せる。
+ */
 export class Bag {
   private parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  private fineParts = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  private fineDepth = 0;
 
   add(mat: THREE.Material, geo: THREE.BufferGeometry, m?: THREE.Matrix4) {
     if (m) geo.applyMatrix4(m);
-    let list = this.parts.get(mat);
-    if (!list) this.parts.set(mat, (list = []));
+    const map = this.fineDepth > 0 ? this.fineParts : this.parts;
+    let list = map.get(mat);
+    if (!list) map.set(mat, (list = []));
     list.push(geo);
     return this;
   }
 
-  flush(target: THREE.Object3D) {
-    for (const [mat, geos] of this.parts) {
-      const flat = geos.map((g) => {
-        if (!g.index) return g;
-        const n = g.toNonIndexed();
-        g.dispose();
-        return n;
-      });
-      const merged = flat.length === 1 ? flat[0] : mergeGeometries(flat, false);
-      if (!merged) continue;
-      if (flat.length > 1) flat.forEach((g) => g.dispose());
-      const mesh = new THREE.Mesh(merged, mat);
-      // 透けるもの（アルファや透過フィルム）は影を落とさない
-      mesh.castShadow = !mat.transparent && !((mat as THREE.MeshPhysicalMaterial).transmission > 0);
-      mesh.receiveShadow = true;
-      if (mat.transparent) mesh.renderOrder = 2;
-      target.add(mesh);
+  /** fn の中で add した部品を「小物」として扱う */
+  fine(fn: () => void) {
+    this.fineDepth += 1;
+    try {
+      fn();
+    } finally {
+      this.fineDepth -= 1;
     }
-    this.parts.clear();
+    return this;
+  }
+
+  flush(target: THREE.Object3D) {
+    for (const [map, fine] of [[this.parts, false], [this.fineParts, true]] as const) {
+      for (const [mat, geos] of map) {
+        const flat = geos.map((g) => {
+          if (!g.index) return g;
+          const n = g.toNonIndexed();
+          g.dispose();
+          return n;
+        });
+        const merged = flat.length === 1 ? flat[0] : mergeGeometries(flat, false);
+        if (!merged) continue;
+        if (flat.length > 1) flat.forEach((g) => g.dispose());
+        const mesh = new THREE.Mesh(merged, mat);
+        // 透けるもの（アルファや透過フィルム）は影を落とさない
+        mesh.castShadow = !mat.transparent && !((mat as THREE.MeshPhysicalMaterial).transmission > 0);
+        mesh.receiveShadow = true;
+        if (mat.transparent) mesh.renderOrder = 2;
+        if (fine) mesh.userData.fine = true;
+        target.add(mesh);
+      }
+      map.clear();
+    }
   }
 }
 

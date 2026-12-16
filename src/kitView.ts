@@ -13,7 +13,13 @@ interface Node {
   root: THREE.Group; // 床上の位置 + 向き
   tilt: THREE.Group; // 高さ + 傾き。この中が本体
   stand: THREE.Group; // スタンド類（ワールド座標）
+  fine: THREE.Mesh[]; // ネジ・ナットなどの小物（遠くでは隠す）
 }
+
+// 小物を出す距離（m）。行き来でちらつかないよう、出す距離と隠す距離をずらす
+const FINE_SHOW = 2.4;
+const FINE_HIDE = 2.7;
+const _c = new THREE.Vector3();
 
 /** Kit データ → 3D オブジェクト。パーツ単位で作り直せる。 */
 export class KitView {
@@ -41,6 +47,23 @@ export class KitView {
       this.group.remove(g);
     }
     this.nodes.delete(id);
+  }
+
+  /** カメラから遠い小物を隠す（毎フレーム呼ぶ） */
+  updateDetail(eye: THREE.Vector3) {
+    for (const node of this.nodes.values()) {
+      for (const mesh of node.fine) {
+        _c.copy(mesh.geometry.boundingSphere!.center).applyMatrix4(mesh.matrixWorld);
+        const d = _c.distanceTo(eye) - mesh.geometry.boundingSphere!.radius * 0.5;
+        if (mesh.visible && d > FINE_HIDE) mesh.visible = false;
+        else if (!mesh.visible && d < FINE_SHOW) mesh.visible = true;
+      }
+    }
+  }
+
+  /** 撮影用: 小物をすべて出す（次のフレームで距離に応じた表示へ戻る） */
+  showAllDetail() {
+    for (const node of this.nodes.values()) for (const mesh of node.fine) mesh.visible = true;
   }
 
   /** レイが当たったパーツの id */
@@ -125,8 +148,17 @@ export class KitView {
 
     this.group.add(root, stand);
     root.updateMatrixWorld(true);
-    const node = { root, tilt, stand };
+    const node: Node = { root, tilt, stand, fine: [] };
     this.buildStand(item, node);
+    for (const g of [root, stand]) {
+      g.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh && mesh.userData.fine) {
+          mesh.geometry.computeBoundingSphere();
+          node.fine.push(mesh);
+        }
+      });
+    }
     this.nodes.set(item.id, node);
   }
 
@@ -186,8 +218,10 @@ export class KitView {
       // バスケットの角度を締めるつまみ
       const knobDir = yaw + Math.PI / 2;
       const kx = Math.cos(knobDir), kz = Math.sin(knobDir);
-      bag.add(chrome, rod(hub, v(hub.x + kx * 0.05, hub.y, hub.z + kz * 0.05), 0.0035, 8));
-      bag.add(rubber, rod(v(hub.x + kx * 0.045, hub.y, hub.z + kz * 0.045), v(hub.x + kx * 0.065, hub.y, hub.z + kz * 0.065), 0.009, 16));
+      bag.fine(() => {
+        bag.add(chrome, rod(hub, v(hub.x + kx * 0.05, hub.y, hub.z + kz * 0.05), 0.0035, 8));
+        bag.add(rubber, rod(v(hub.x + kx * 0.045, hub.y, hub.z + kz * 0.045), v(hub.x + kx * 0.065, hub.y, hub.z + kz * 0.065), 0.009, 16));
+      });
       bag.add(chrome, ball(hub, 0.02));
       for (let k = 0; k < 3; k++) {
         const a = Math.PI / 6 + (k * Math.PI * 2) / 3;

@@ -11,11 +11,13 @@ export function clampJoint(bag: Bag, p: THREE.Vector3, tubeR: number, dir: numbe
   const dx = Math.cos(dir), dz = Math.sin(dir);
   bag.add(chrome, cyl(p, tubeR + 0.0055, 0.03));
   const tip = v(p.x + dx * (tubeR + 0.03), p.y, p.z + dz * (tubeR + 0.03));
-  bag.add(chrome, rod(v(p.x + dx * tubeR, p.y, p.z + dz * tubeR), tip, 0.0032, 8));
-  // 蝶ナットの羽
-  bag.add(chrome, plank(v(tip.x, tip.y - 0.013, tip.z), v(tip.x, tip.y + 0.013, tip.z), 0.004, 0.012).applyMatrix4(
-    new THREE.Matrix4().makeTranslation(tip.x, tip.y, tip.z).multiply(new THREE.Matrix4().makeRotationY(-dir)).multiply(new THREE.Matrix4().makeTranslation(-tip.x, -tip.y, -tip.z)),
-  ));
+  bag.fine(() => {
+    bag.add(chrome, rod(v(p.x + dx * tubeR, p.y, p.z + dz * tubeR), tip, 0.0032, 8));
+    // 蝶ナットの羽
+    bag.add(chrome, plank(v(tip.x, tip.y - 0.013, tip.z), v(tip.x, tip.y + 0.013, tip.z), 0.004, 0.012).applyMatrix4(
+      new THREE.Matrix4().makeTranslation(tip.x, tip.y, tip.z).multiply(new THREE.Matrix4().makeRotationY(-dir)).multiply(new THREE.Matrix4().makeTranslation(-tip.x, -tip.y, -tip.z)),
+    ));
+  });
 }
 
 /**
@@ -26,18 +28,20 @@ export function memoryLock(bag: Bag, p: THREE.Vector3, tubeR: number, dir: numbe
   const chrome = standMaterial();
   const dx = Math.cos(dir), dz = Math.sin(dir);
   bag.add(chrome, cyl(p, tubeR + 0.0045, 0.012, 24));
-  const ear = (s: number) => {
-    const tx = -dz * s * 0.0035, tz = dx * s * 0.0035; // スリットの左右
-    const c = v(p.x + dx * (tubeR + 0.007) + tx, p.y, p.z + dz * (tubeR + 0.007) + tz);
-    bag.add(chrome, plank(v(c.x - dx * 0.004, c.y, c.z - dz * 0.004), v(c.x + dx * 0.004, c.y, c.z + dz * 0.004), 0.003, 0.011));
-  };
-  ear(1);
-  ear(-1);
-  // 小ボルト（スリットをまたいで締める）。頭は六角。
-  const a = v(p.x + dx * (tubeR + 0.008) - dz * 0.006, p.y, p.z + dz * (tubeR + 0.008) + dx * 0.006);
-  const b = v(p.x + dx * (tubeR + 0.008) + dz * 0.008, p.y, p.z + dz * (tubeR + 0.008) - dx * 0.008);
-  bag.add(chrome, rod(a, b, 0.0018, 6));
-  bag.add(chrome, rod(b, v(b.x + dz * 0.003, b.y, b.z - dx * 0.003), 0.0033, 6));
+  bag.fine(() => {
+    const ear = (s: number) => {
+      const tx = -dz * s * 0.0035, tz = dx * s * 0.0035; // スリットの左右
+      const c = v(p.x + dx * (tubeR + 0.007) + tx, p.y, p.z + dz * (tubeR + 0.007) + tz);
+      bag.add(chrome, plank(v(c.x - dx * 0.004, c.y, c.z - dz * 0.004), v(c.x + dx * 0.004, c.y, c.z + dz * 0.004), 0.003, 0.011));
+    };
+    ear(1);
+    ear(-1);
+    // 小ボルト（スリットをまたいで締める）。頭は六角。
+    const a = v(p.x + dx * (tubeR + 0.008) - dz * 0.006, p.y, p.z + dz * (tubeR + 0.008) + dx * 0.006);
+    const b = v(p.x + dx * (tubeR + 0.008) + dz * 0.008, p.y, p.z + dz * (tubeR + 0.008) - dx * 0.008);
+    bag.add(chrome, rod(a, b, 0.0018, 6));
+    bag.add(chrome, rod(b, v(b.x + dz * 0.003, b.y, b.z - dx * 0.003), 0.0033, 6));
+  });
 }
 
 /** ダブルレッグの三脚 */

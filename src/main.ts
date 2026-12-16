@@ -14,6 +14,7 @@ const view = new KitView(kit);
 stage.scene.add(view.group);
 view.rebuildAll();
 stage.setBackdrop(kit.background);
+stage.onBeforeRender = () => view.updateDetail(stage.camera.position);
 
 let selectedId: string | null = null;
 const selected = () => kit.items.find((i) => i.id === selectedId) ?? null;
@@ -91,10 +92,14 @@ const ui = new UI({
     select(item.id);
   },
   shot: () => {
+    view.showAllDetail(); // 写真には小物まで写す
     const url = stage.capture();
     ui.showShot(url, () => void shareImage(url));
   },
-  share: () => void shareImage(stage.capture()),
+  share: () => {
+    view.showAllDetail();
+    void shareImage(stage.capture());
+  },
   reset: () => {
     if (!confirm('プリセットのキットに戻しますか？（現在の編集内容は消えます）')) return;
     kit = presetKit();

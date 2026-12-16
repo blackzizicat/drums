@@ -119,6 +119,8 @@ export class Stage {
   /** 掴んだ点からの床方向の移動量（メートル） */
   onDragMove: (dx: number, dz: number) => void = () => {};
   onDragEnd: () => void = () => {};
+  /** 毎フレーム、描画の直前に呼ばれる */
+  onBeforeRender: () => void = () => {};
 
   private composer!: EffectComposer;
   private raycaster = new THREE.Raycaster();
@@ -334,6 +336,7 @@ export class Stage {
       }
     }
     if (!this.fly) this.controls.update();
+    this.onBeforeRender();
     this.composer.render();
   }
 

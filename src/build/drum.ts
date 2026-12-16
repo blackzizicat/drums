@@ -191,23 +191,29 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         bag.add(metal, rbox(0.024, 0.006, 0.02), ringM(a, R + 0.0125, y(-0.015)));
         bag.add(metal, rbox(0.006, 0.012, 0.02), ringM(a, R + 0.0035, y(-0.007)));
         bag.add(metal, rbox(0.008, 0.046, 0.022), ringM(a, R + 0.021, y(0.008)));
-        bag.add(rubber, rbox(0.0262, 0.0016, 0.0215, 0.0006), ringM(a, R + 0.0125, y(-0.0118))); // フープを傷めないゴム
-        // T 字のテンションロッド（手で回す取っ手）
-        bag.add(metal, new THREE.CylinderGeometry(0.0036, 0.0036, 0.009, 4), ringM(a, rodR, y(-0.0225)));
-        bag.add(metal, new THREE.CylinderGeometry(0.0032, 0.0032, 0.012, 10), ringM(a, rodR, y(-0.033)));
-        const handle = new THREE.CylinderGeometry(0.0042, 0.0042, 0.05, 12);
-        handle.rotateX(Math.PI / 2);
-        bag.add(metal, handle, ringM(a, rodR, y(-0.04)));
-        for (const e of [1, -1]) bag.add(metal, new THREE.SphereGeometry(0.0046, 12, 8).translate(0, 0, e * 0.025), ringM(a, rodR, y(-0.04)));
+        bag.fine(() => {
+          bag.add(rubber, rbox(0.0262, 0.0016, 0.0215, 0.0006), ringM(a, R + 0.0125, y(-0.0118))); // フープを傷めないゴム
+          // T 字のテンションロッド（手で回す取っ手）
+          bag.add(metal, new THREE.CylinderGeometry(0.0036, 0.0036, 0.009, 4), ringM(a, rodR, y(-0.0225)));
+          bag.add(metal, new THREE.CylinderGeometry(0.0032, 0.0032, 0.012, 10), ringM(a, rodR, y(-0.033)));
+          const handle = new THREE.CylinderGeometry(0.0042, 0.0042, 0.05, 12);
+          handle.rotateX(Math.PI / 2);
+          bag.add(metal, handle, ringM(a, rodR, y(-0.04)));
+          for (const e of [1, -1]) bag.add(metal, new THREE.SphereGeometry(0.0046, 12, 8).translate(0, 0, e * 0.025), ringM(a, rodR, y(-0.04)));
+        });
       } else {
         // ワッシャー + 四角頭のテンションボルト
-        bag.add(metal, new THREE.CylinderGeometry(0.0058, 0.0058, 0.0014, 14), ringM(a, rodR, y(0.0133)));
-        bag.add(metal, new THREE.CylinderGeometry(0.0036, 0.0036, 0.008, 4), ringM(a, rodR, y(0.0086)));
+        bag.fine(() => {
+          bag.add(metal, new THREE.CylinderGeometry(0.0058, 0.0058, 0.0014, 14), ringM(a, rodR, y(0.0133)));
+          bag.add(metal, new THREE.CylinderGeometry(0.0036, 0.0036, 0.008, 4), ringM(a, rodR, y(0.0086)));
+        });
       }
       if (!tubeLug) {
         const lugAt = 0.088; // ラグ中心の、ヘッド面からの距離
         bag.add(metal, new THREE.CylinderGeometry(0.0027, 0.0027, lugAt - 0.03, 8), ringM(a, rodR, y(0.014 + (lugAt - 0.03) / 2)));
-        bag.add(metal, new THREE.CylinderGeometry(0.0045, 0.0045, 0.012, 10), ringM(a, rodR, y(lugAt - 0.03))); // スイベルナット
+        bag.fine(() => {
+          bag.add(metal, new THREE.CylinderGeometry(0.0045, 0.0045, 0.012, 10), ringM(a, rodR, y(lugAt - 0.03))); // スイベルナット
+        });
         bag.add(metal, lugBody(isKick ? 1.55 : 1), ringM(a, Rs, y(lugAt)));
         bag.add(rubber, lugGasket(), ringM(a, Rs - 0.0002, y(lugAt)));
       }
@@ -235,10 +241,12 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   badge.rotateZ(Math.PI / 2);
   badge.scale(1, 1, 1.3);
   bag.add(badgeMaterial(), badge, ringM(-between, Rs + 0.0006, badgeY));
-  const grommet = new THREE.TorusGeometry(0.0042, 0.0014, 8, 20);
-  grommet.rotateY(Math.PI / 2);
-  bag.add(metal, grommet, ringM(-between, Rs + 0.0018, badgeY));
-  bag.add(rubber, new THREE.CylinderGeometry(0.0034, 0.0034, 0.0006, 16).rotateZ(Math.PI / 2), ringM(-between, Rs + 0.0017, badgeY));
+  bag.fine(() => {
+    const grommet = new THREE.TorusGeometry(0.0042, 0.0014, 8, 20);
+    grommet.rotateY(Math.PI / 2);
+    bag.add(metal, grommet, ringM(-between, Rs + 0.0018, badgeY));
+    bag.add(rubber, new THREE.CylinderGeometry(0.0034, 0.0034, 0.0006, 16).rotateZ(Math.PI / 2), ringM(-between, Rs + 0.0017, badgeY));
+  });
 
   if (isSnare) {
     // ストレイナー（レバーとノブ付き）/ バットプレート
@@ -254,13 +262,15 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     const wireLen = R * 1.72 - 0.012;
     const wireMat = snareWireMaterial(wireLen);
     const strands = 20;
-    for (let k = 0; k < strands; k++) {
-      const z = (k / (strands - 1) - 0.5) * 0.044;
-      const wire = new THREE.CylinderGeometry(0.0007, 0.0007, wireLen, 6, 1, true);
-      wire.rotateZ(Math.PI / 2);
-      wire.translate(0, -D - 0.0023, z); // 裏ヘッドにほぼ接する
-      bag.add(wireMat, wire);
-    }
+    bag.fine(() => {
+      for (let k = 0; k < strands; k++) {
+        const z = (k / (strands - 1) - 0.5) * 0.044;
+        const wire = new THREE.CylinderGeometry(0.0007, 0.0007, wireLen, 6, 1, true);
+        wire.rotateZ(Math.PI / 2);
+        wire.translate(0, -D - 0.0023, z); // 裏ヘッドにほぼ接する
+        bag.add(wireMat, wire);
+      }
+    });
     for (const s of [1, -1]) {
       const plate = rbox(0.014, 0.0016, 0.05, 0.0006);
       plate.translate(s * R * 0.86, -D - 0.0038, 0);
