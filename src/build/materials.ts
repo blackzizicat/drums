@@ -234,19 +234,23 @@ function pearlTex() {
   return t;
 }
 
-/** スナッピー: コイル状の細いワイヤーが並ぶ（隙間は透過） */
-function snareWireTex() {
-  return tex('snare-wire', 512, 128, true, (c, w, h) => {
-    c.clearRect(0, 0, w, h);
-    const strands = 20;
-    for (let i = 0; i < strands; i++) {
-      const y = ((i + 0.5) / strands) * h;
-      for (let x = 0; x < w; x += 4) {
-        c.fillStyle = x % 8 === 0 ? '#f4f4f4' : '#8c8c8c';
-        c.fillRect(x, y - 1.6 + Math.sin(x * 0.8) * 0.5, 4, 3.2);
+/** スナッピーの 1 本（コイルばね）の巻き目。v 方向に輪の凹凸が並ぶ高さマップ。 */
+function coilTex() {
+  const t = tex('coil', 16, 256, false, (c, w, h) => {
+    const img = c.createImageData(w, h);
+    const turns = 64;
+    for (let y = 0; y < h; y++) {
+      const ph = (y / h) * turns;
+      const g = Math.round(255 * Math.pow(Math.sin(Math.PI * (ph - Math.floor(ph))), 0.6));
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = g;
+        img.data[i + 3] = 255;
       }
     }
+    c.putImageData(img, 0, 0);
   });
+  return t;
 }
 
 function sparkleTex() {
@@ -409,10 +413,15 @@ export function kickHoopMaterial(finish: ShellFinish) {
   return finish === 'wood' || finish === 'burst' ? shellMaterial('#d9b47c', 'wood') : shellMaterial('#0b0b0d', 'gloss');
 }
 
-export function snareWireMaterial() {
-  return cached('snare-wire', () =>
-    new THREE.MeshStandardMaterial({ map: snareWireTex(), metalness: 1, roughness: 0.3, alphaTest: 0.5, side: THREE.DoubleSide }),
-  );
+/** スナッピーのワイヤー。length はワイヤー 1 本の長さ（m）で、巻きのピッチ約 1mm に合わせて貼る。 */
+export function snareWireMaterial(length: number) {
+  const key = `snare-wire-${Math.round(length * 1000)}`;
+  return cached(key, () => {
+    const bump = coilTex().clone();
+    bump.repeat.set(1, length / 0.001 / 64);
+    bump.needsUpdate = true;
+    return new THREE.MeshStandardMaterial({ color: '#d9dbde', metalness: 1, roughness: 0.22, bumpMap: bump, bumpScale: 1.5, roughnessMap: wipeTex() });
+  });
 }
 
 export function snareMetalMaterial(kind: 'brass' | 'steel') {

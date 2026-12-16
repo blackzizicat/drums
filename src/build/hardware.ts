@@ -6,7 +6,7 @@ import { leatherMaterial, rubberMaterial, standMaterial } from './materials';
 // スタンド類はすべてワールド座標で組み立てる（床は y=0）。
 
 /** 締め付け部（カラー + 蝶ボルト）。dir はボルトの出る水平方向（ラジアン）。 */
-function clampJoint(bag: Bag, p: THREE.Vector3, tubeR: number, dir: number) {
+export function clampJoint(bag: Bag, p: THREE.Vector3, tubeR: number, dir: number) {
   const chrome = standMaterial();
   const dx = Math.cos(dir), dz = Math.sin(dir);
   bag.add(chrome, cyl(p, tubeR + 0.0055, 0.03));
@@ -16,6 +16,28 @@ function clampJoint(bag: Bag, p: THREE.Vector3, tubeR: number, dir: number) {
   bag.add(chrome, plank(v(tip.x, tip.y - 0.013, tip.z), v(tip.x, tip.y + 0.013, tip.z), 0.004, 0.012).applyMatrix4(
     new THREE.Matrix4().makeTranslation(tip.x, tip.y, tip.z).multiply(new THREE.Matrix4().makeRotationY(-dir)).multiply(new THREE.Matrix4().makeTranslation(-tip.x, -tip.y, -tip.z)),
   ));
+}
+
+/**
+ * メモリーロック: 高さを覚えておくためにパイプへ締める小さなリング。
+ * 割り（スリット）の両側の耳と、それを締める小ボルトの頭が付く。
+ */
+export function memoryLock(bag: Bag, p: THREE.Vector3, tubeR: number, dir: number) {
+  const chrome = standMaterial();
+  const dx = Math.cos(dir), dz = Math.sin(dir);
+  bag.add(chrome, cyl(p, tubeR + 0.0045, 0.012, 24));
+  const ear = (s: number) => {
+    const tx = -dz * s * 0.0035, tz = dx * s * 0.0035; // スリットの左右
+    const c = v(p.x + dx * (tubeR + 0.007) + tx, p.y, p.z + dz * (tubeR + 0.007) + tz);
+    bag.add(chrome, plank(v(c.x - dx * 0.004, c.y, c.z - dz * 0.004), v(c.x + dx * 0.004, c.y, c.z + dz * 0.004), 0.003, 0.011));
+  };
+  ear(1);
+  ear(-1);
+  // 小ボルト（スリットをまたいで締める）。頭は六角。
+  const a = v(p.x + dx * (tubeR + 0.008) - dz * 0.006, p.y, p.z + dz * (tubeR + 0.008) + dx * 0.006);
+  const b = v(p.x + dx * (tubeR + 0.008) + dz * 0.008, p.y, p.z + dz * (tubeR + 0.008) - dx * 0.008);
+  bag.add(chrome, rod(a, b, 0.0018, 6));
+  bag.add(chrome, rod(b, v(b.x + dz * 0.003, b.y, b.z - dx * 0.003), 0.0033, 6));
 }
 
 /** ダブルレッグの三脚 */
@@ -41,6 +63,7 @@ export function tripod(bag: Bag, base: THREE.Vector3, hubY: number, spread: numb
     bag.add(rubber, boot);
   }
   clampJoint(bag, hub, 0.012, phase + Math.PI / 3);
+  memoryLock(bag, v(hub.x, hub.y + 0.03, hub.z), 0.012, phase + Math.PI / 3);
   bag.add(chrome, cyl(lower, 0.017, 0.028));
 }
 
@@ -54,6 +77,7 @@ export function boomStand(bag: Bag, base: THREE.Vector3, attach: THREE.Vector3, 
   bag.add(chrome, rod(v(base.x, 0.05, base.z), v(base.x, midY, base.z), 0.012, 20));
   bag.add(chrome, rod(v(base.x, midY - 0.02, base.z), v(base.x, topY, base.z), 0.009, 20));
   clampJoint(bag, v(base.x, midY, base.z), 0.012, phase + Math.PI);
+  memoryLock(bag, v(base.x, midY + 0.032, base.z), 0.009, phase + Math.PI);
   const top = v(base.x, topY, base.z);
   // ブームの支点（ギア式ティルター）: ブームと直交する水平軸の円盤
   const horiz = v(attach.x - top.x, 0, attach.z - top.z);

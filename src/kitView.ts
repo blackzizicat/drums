@@ -3,7 +3,7 @@ import { INCH, THRONE, type DrumItem, type Kit, type KitItem } from './model';
 import { buildCymbalBody, cymbalHeight } from './build/cymbal';
 import { FLOOR_LEG_PHASE, buildDrumBody } from './build/drum';
 import { Bag, ball, cyl, disposeTree, rod, v } from './build/geo';
-import { boomStand, pedal, tripod } from './build/hardware';
+import { boomStand, clampJoint, memoryLock, pedal, tripod } from './build/hardware';
 import { rubberMaterial, standMaterial } from './build/materials';
 
 const RAD = Math.PI / 180;
@@ -144,7 +144,12 @@ export class KitView {
         const base = v(item.x, 0, item.z);
         const cupY = item.height - 2 * h - 0.02;
         tripod(bag, base, 0.3, 0.25, -yaw + Math.PI / 6);
-        bag.add(chrome, rod(v(base.x, 0.03, base.z), v(base.x, cupY, base.z), 0.012, 16));
+        // 下の太いパイプに上のパイプが差し込まれ、継ぎ目を蝶ボルトとメモリーロックで留める
+        const joint = Math.max(0.42, Math.min(cupY - 0.08, 0.62));
+        bag.add(chrome, rod(v(base.x, 0.03, base.z), v(base.x, joint, base.z), 0.0135, 16));
+        bag.add(chrome, rod(v(base.x, joint, base.z), v(base.x, cupY, base.z), 0.011, 16));
+        clampJoint(bag, v(base.x, joint, base.z), 0.0135, -yaw + Math.PI / 2);
+        memoryLock(bag, v(base.x, joint + 0.03, base.z), 0.011, -yaw + Math.PI / 2);
         bag.add(chrome, cyl(v(base.x, cupY, base.z), 0.022, 0.012));
         bag.add(chrome, rod(v(base.x, cupY, base.z), v(base.x, item.height + 0.12, base.z), 0.0035, 8));
         pedal(bag, node.root.matrixWorld, { kick: false });
@@ -169,8 +174,20 @@ export class KitView {
       const D = item.depth * INCH;
       const hub = bodyW(0, -D - 0.09, 0);
       const base = v(hub.x, 0, hub.z);
-      tripod(bag, base, Math.max(0.1, Math.min(0.26, hub.y - 0.06)), 0.27, yaw);
+      const legHub = Math.max(0.1, Math.min(0.26, hub.y - 0.06));
+      tripod(bag, base, legHub, 0.27, yaw);
       bag.add(chrome, rod(v(base.x, 0.04, base.z), hub, 0.011, 16));
+      if (hub.y - legHub > 0.11) {
+        // 高さ調整の継ぎ目
+        const joint = (legHub + hub.y) / 2;
+        clampJoint(bag, v(base.x, joint, base.z), 0.011, yaw + Math.PI);
+        memoryLock(bag, v(base.x, joint + 0.028, base.z), 0.011, yaw + Math.PI);
+      }
+      // バスケットの角度を締めるつまみ
+      const knobDir = yaw + Math.PI / 2;
+      const kx = Math.cos(knobDir), kz = Math.sin(knobDir);
+      bag.add(chrome, rod(hub, v(hub.x + kx * 0.05, hub.y, hub.z + kz * 0.05), 0.0035, 8));
+      bag.add(rubber, rod(v(hub.x + kx * 0.045, hub.y, hub.z + kz * 0.045), v(hub.x + kx * 0.065, hub.y, hub.z + kz * 0.065), 0.009, 16));
       bag.add(chrome, ball(hub, 0.02));
       for (let k = 0; k < 3; k++) {
         const a = Math.PI / 6 + (k * Math.PI * 2) / 3;
@@ -193,7 +210,10 @@ export class KitView {
         const post = v(kick.x + Math.sign(dx) * Math.min(Math.abs(dx), 0.05), top, kick.z);
         const elbow = v(post.x, Math.max(attach.y, top + 0.06), post.z);
         bag.add(chrome, cyl(v(post.x, top + 0.006, post.z), 0.032, 0.014));
+        bag.add(chrome, cyl(v(post.x, top + 0.02, post.z), 0.02, 0.016)); // ホルダーの受け口
+        clampJoint(bag, v(post.x, top + 0.02, post.z), 0.011, Math.sign(dx || 1) > 0 ? 0 : Math.PI);
         bag.add(chrome, rod(post, elbow, 0.011, 16));
+        if (elbow.y - top > 0.07) memoryLock(bag, v(post.x, top + 0.05, post.z), 0.011, Math.sign(dx || 1) > 0 ? 0 : Math.PI);
         bag.add(chrome, ball(elbow, 0.016));
         bag.add(chrome, rod(elbow, attach, 0.0065));
         bag.add(chrome, ball(attach, 0.012));

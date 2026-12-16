@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { INCH, type CymbalItem, type CymbalKind } from '../model';
-import { Bag, cyl, rod, v } from './geo';
+import { Bag, ball, cyl, rod, v } from './geo';
 import { cymbalMaterial, feltMaterial, standMaterial } from './materials';
 
 const BELL: Record<CymbalKind, number> = { ride: 0.25, crash: 0.2, splash: 0.22, hihat: 0.22, china: 0.24 };
@@ -65,6 +65,12 @@ export function buildCymbalBody(item: CymbalItem) {
     bag.add(felt, cyl(v(0, -0.009, 0), 0.016, 0.012));
     bag.add(chrome, cyl(v(0, 0.03, 0), 0.011, 0.034));
     bag.add(chrome, rod(v(0.011, 0.034, 0), v(0.03, 0.034, 0), 0.003, 8));
+    bag.add(chrome, ball(v(0.031, 0.034, 0), 0.0045)); // 留めねじのつまみ
+    // フェルトの下: ねじ軸・ワッシャー・2 つの六角ナット（ダブルナットで緩み止め）
+    bag.add(chrome, rod(v(0, -0.03, 0), v(0, 0.013, 0), 0.0032, 10));
+    bag.add(chrome, cyl(v(0, -0.0158, 0), 0.0125, 0.0012, 24));
+    bag.add(chrome, cyl(v(0, -0.0192, 0), 0.0085, 0.0052, 6));
+    bag.add(chrome, cyl(v(0, -0.0252, 0), 0.0085, 0.0052, 6));
   } else {
     // ティルター軸・フェルト・ウイングナット
     bag.add(chrome, rod(v(0, -0.04, 0), v(0, 0.03, 0), 0.003, 8));

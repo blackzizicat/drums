@@ -250,14 +250,20 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     lever.rotateZ(-0.5);
     bag.add(metal, lever, ringM(0, Rs + 0.026, -D / 2 + 0.006));
     bag.add(metal, lugBody(0.8, Math.min(0.035, D * 0.36) / 0.05), ringM(Math.PI, Rs, -D * 0.66));
-    // スナッピー（コイル状のワイヤー）と両端のプレート
-    const wires = new THREE.PlaneGeometry(R * 1.72, 0.046);
-    wires.rotateX(Math.PI / 2);
-    wires.translate(0, -D - 0.0046, 0);
-    bag.add(snareWireMaterial(), wires);
+    // スナッピー: 細いコイルばねが 20 本並ぶ。両端はプレートに留まる
+    const wireLen = R * 1.72 - 0.012;
+    const wireMat = snareWireMaterial(wireLen);
+    const strands = 20;
+    for (let k = 0; k < strands; k++) {
+      const z = (k / (strands - 1) - 0.5) * 0.044;
+      const wire = new THREE.CylinderGeometry(0.0007, 0.0007, wireLen, 6, 1, true);
+      wire.rotateZ(Math.PI / 2);
+      wire.translate(0, -D - 0.0023, z); // 裏ヘッドにほぼ接する
+      bag.add(wireMat, wire);
+    }
     for (const s of [1, -1]) {
       const plate = rbox(0.014, 0.0016, 0.05, 0.0006);
-      plate.translate(s * R * 0.86, -D - 0.0046, 0);
+      plate.translate(s * R * 0.86, -D - 0.0038, 0);
       bag.add(metal, plate);
     }
   }
