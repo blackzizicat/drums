@@ -418,7 +418,7 @@ export function snareWireMaterial() {
 export function snareMetalMaterial(kind: 'brass' | 'steel') {
   return cached(`snare-${kind}`, () =>
     new THREE.MeshPhysicalMaterial({
-      color: kind === 'brass' ? '#d1a550' : '#dfe2e6',
+      color: kind === 'brass' ? '#d1a550' : '#c9cbce',
       metalness: 1,
       roughness: kind === 'brass' ? 0.17 : 0.11,
       side: THREE.DoubleSide,
@@ -431,7 +431,8 @@ export function innerShellMaterial() {
 }
 
 const HARDWARE: Record<HardwareFinish, { color: string; roughness: number }> = {
-  chrome: { color: '#f4f5f7', roughness: 0.06 },
+  // クロムの反射率は約 55%（線形）。sRGB で #c4c5c5 前後。真っ白にすると銀色に見えて CG っぽくなる
+  chrome: { color: '#c6c7c9', roughness: 0.06 },
   black: { color: '#1b1b1e', roughness: 0.28 },
   gold: { color: '#dcb55c', roughness: 0.12 },
   satin: { color: '#c9cacd', roughness: 0.42 },
@@ -446,7 +447,7 @@ export function hardwareMaterial(finish: HardwareFinish) {
 }
 
 export function standMaterial() {
-  return cached('stand', () => new THREE.MeshStandardMaterial({ color: '#eef0f2', metalness: 1, roughness: 0.19, roughnessMap: wipeTex() }));
+  return cached('stand', () => new THREE.MeshStandardMaterial({ color: '#c6c7c9', metalness: 1, roughness: 0.19, roughnessMap: wipeTex() }));
 }
 
 export function badgeMaterial() {
