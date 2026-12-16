@@ -9,7 +9,6 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { buildThrone } from './build/hardware';
 import { concreteTexture, plankTexture, rugTexture } from './build/materials';
 import { REAL, applySet } from './assets';
-import type { Fx } from './fx';
 
 export type CameraPreset = 'quarter' | 'front' | 'player' | 'top';
 
@@ -125,8 +124,6 @@ export class Stage {
   private raycaster = new THREE.Raycaster();
   private fly: Fly | null = null;
   private key: THREE.DirectionalLight;
-  private rim!: THREE.DirectionalLight;
-  private bloom!: UnrealBloomPass;
   private spots = new THREE.Group();
   private floorMat = new THREE.MeshStandardMaterial({ envMapIntensity: 0.35 });
   private rugMat = new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0.25, map: rugTexture(), bumpMap: rugTexture(), bumpScale: 1.2 });
@@ -159,8 +156,7 @@ export class Stage {
     gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 12, radiusExponent: 1, rings: 3, samples: 16 });
     this.composer.addPass(gtao);
     // 金属やラッカーに映る光源のきらめきだけを、レンズのにじみとして足す（トーンマッピング前の明るさで判定）
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.15, 0.3, 2.4);
-    this.composer.addPass(this.bloom);
+    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.15, 0.3, 2.4));
     this.composer.addPass(new ShaderPass(VignetteShader));
     this.composer.addPass(new OutputPass());
 
@@ -176,7 +172,7 @@ export class Stage {
     key.shadow.radius = 4;
     Object.assign(key.shadow.camera, { left: -2.6, right: 2.6, top: 2.6, bottom: -2.6, near: 0.5, far: 14 });
     this.scene.add(key);
-    const rim = (this.rim = new THREE.DirectionalLight('#bcd4ff', 0.9));
+    const rim = new THREE.DirectionalLight('#bcd4ff', 0.9);
     rim.position.set(-3, 2.5, -3);
     // 実際のスタジオのように影が 2 方向に出る。こちらは薄く大きくぼかす
     rim.castShadow = true;
@@ -246,12 +242,6 @@ export class Stage {
     if (REAL.textures.rug) this.rugMat.color.lerp(new THREE.Color('#ffffff'), 0.5);
     this.key.intensity = b.key;
     this.spots.visible = !!b.spots;
-  }
-
-  /** 好みが分かれる効果の入り切り */
-  applyFx(fx: Fx) {
-    this.bloom.enabled = fx.bloom;
-    this.rim.castShadow = fx.rimShadow;
   }
 
   preset(p: CameraPreset) {
