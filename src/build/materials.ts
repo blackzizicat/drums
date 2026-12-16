@@ -39,6 +39,98 @@ function cached<T extends THREE.Material>(key: string, make: () => T): T {
   return m;
 }
 
+/** タイル状につながる滑らかな値ノイズ（0〜1）。cells はタイル 1 枚あたりの格子数。 */
+function valueNoise(w: number, h: number, cells: number, seed: number) {
+  const r = rng(seed);
+  const grid = Array.from({ length: cells * cells }, () => r());
+  const at = (i: number, j: number) => grid[((j % cells + cells) % cells) * cells + ((i % cells + cells) % cells)];
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const fx = (x / w) * cells, fy = (y / h) * cells;
+      const i = Math.floor(fx), j = Math.floor(fy);
+      let tx = fx - i, ty = fy - j;
+      tx = tx * tx * (3 - 2 * tx);
+      ty = ty * ty * (3 - 2 * ty);
+      const a = at(i, j) + (at(i + 1, j) - at(i, j)) * tx;
+      const b = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * tx;
+      out[y * w + x] = a + (b - a) * ty;
+    }
+  }
+  return out;
+}
+
+/** 高さ場から法線マップ（OpenGL 形式）を作る */
+function normalFromHeight(c: CanvasRenderingContext2D, w: number, h: number, height: Float32Array, strength: number) {
+  const img = c.createImageData(w, h);
+  const H = (x: number, y: number) => height[((y + h) % h) * w + ((x + w) % w)];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = (H(x + 1, y) - H(x - 1, y)) * strength;
+      const dy = (H(x, y + 1) - H(x, y - 1)) * strength;
+      const len = Math.hypot(dx, dy, 1);
+      const i = (y * w + x) * 4;
+      img.data[i] = 128 + (-dx / len) * 127;
+      img.data[i + 1] = 128 + (dy / len) * 127;
+      img.data[i + 2] = 128 + (1 / len) * 127;
+      img.data[i + 3] = 255;
+    }
+  }
+  c.putImageData(img, 0, 0);
+}
+
+/** 塗装のゆず肌（クリア層のわずかなうねり）。映り込みの輪郭が少し揺らぐ。 */
+function orangePeelTex() {
+  const t = tex('orange-peel', 512, 512, false, (c, w, h) => {
+    const a = valueNoise(w, h, 64, 91), b = valueNoise(w, h, 23, 92);
+    const height = a.map((v, i) => v * 0.7 + b[i] * 0.3);
+    normalFromHeight(c, w, h, height, 6);
+  });
+  t.repeat.set(6, 2);
+  return t;
+}
+
+/** 金属の細かな拭き傷と曇り（粗さマップ、G チャンネルが粗さに掛かる） */
+function wipeTex() {
+  return tex('wipe', 1024, 1024, false, (c, w, h) => {
+    const r = rng(97);
+    const n = valueNoise(w, h, 12, 98);
+    const img = c.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) {
+      const g = 105 + n[i] * 60 + (r() - 0.5) * 10;
+      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = g;
+      img.data[i * 4 + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+    // 布で拭いた向きのそろった細い傷
+    for (let k = 0; k < 2200; k++) {
+      const x = r() * w, y = r() * h, a = (r() < 0.7 ? 0 : Math.PI / 2) + (r() - 0.5) * 0.5, l = 6 + r() * 60;
+      c.strokeStyle = `rgba(255,255,255,${0.05 + r() * 0.12})`;
+      c.lineWidth = 0.5 + r() * 0.8;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+      c.stroke();
+    }
+  });
+}
+
+/** 革のシボ（細かい凹凸） */
+function grainTex() {
+  const t = tex('grain', 512, 512, false, (c, w, h) => {
+    const a = valueNoise(w, h, 96, 101), b = valueNoise(w, h, 31, 102);
+    const img = c.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) {
+      const g = Math.round(255 * Math.min(1, Math.pow(a[i], 1.6) * 0.8 + b[i] * 0.2));
+      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = g;
+      img.data[i * 4 + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+  });
+  t.repeat.set(4, 2);
+  return t;
+}
+
 /** 木目の下地を描く（明度のみ。色は material.color で乗算） */
 function drawWood(c: CanvasRenderingContext2D, w: number, h: number, seed: number) {
   const r = rng(seed);
@@ -304,6 +396,10 @@ export function shellMaterial(color: string, finish: ShellFinish) {
       m.clearcoat = 1;
       m.clearcoatRoughness = 0.03;
     }
+    if (finish !== 'satin') {
+      m.clearcoatNormalMap = orangePeelTex();
+      m.clearcoatNormalScale.set(0.06, 0.06);
+    }
     return m;
   });
 }
@@ -342,11 +438,15 @@ const HARDWARE: Record<HardwareFinish, { color: string; roughness: number }> = {
 };
 
 export function hardwareMaterial(finish: HardwareFinish) {
-  return cached(`hw-${finish}`, () => new THREE.MeshStandardMaterial({ ...HARDWARE[finish], metalness: 1, side: THREE.DoubleSide }));
+  return cached(`hw-${finish}`, () => {
+    const spec = HARDWARE[finish];
+    // 粗さマップは 0.4〜0.65 前後なので、基準値を上げて元の平均に合わせる
+    return new THREE.MeshStandardMaterial({ color: spec.color, roughness: spec.roughness * 1.9, roughnessMap: wipeTex(), metalness: 1, side: THREE.DoubleSide });
+  });
 }
 
 export function standMaterial() {
-  return cached('stand', () => new THREE.MeshStandardMaterial({ color: '#eef0f2', metalness: 1, roughness: 0.1 }));
+  return cached('stand', () => new THREE.MeshStandardMaterial({ color: '#eef0f2', metalness: 1, roughness: 0.19, roughnessMap: wipeTex() }));
 }
 
 export function badgeMaterial() {
@@ -354,15 +454,19 @@ export function badgeMaterial() {
 }
 
 export function rubberMaterial() {
-  return cached('rubber', () => new THREE.MeshStandardMaterial({ color: '#101010', roughness: 0.85 }));
+  return cached('rubber', () => new THREE.MeshPhysicalMaterial({ color: '#101010', roughness: 0.8, sheen: 0.5, sheenRoughness: 0.8, sheenColor: new THREE.Color('#2c2c2c') }));
 }
 
 export function feltMaterial() {
-  return cached('felt', () => new THREE.MeshStandardMaterial({ color: '#3a3836', roughness: 1 }));
+  // フェルトは繊維の毛羽で縁が白っぽく光る（sheen）
+  return cached('felt', () => new THREE.MeshPhysicalMaterial({ color: '#3a3836', roughness: 1, sheen: 1, sheenRoughness: 0.7, sheenColor: new THREE.Color('#8a8580') }));
 }
 
 export function leatherMaterial() {
-  return cached('leather', () => new THREE.MeshPhysicalMaterial({ color: '#0e0e10', roughness: 0.55, clearcoat: 0.3, clearcoatRoughness: 0.6, side: THREE.DoubleSide }));
+  return cached('leather', () => new THREE.MeshPhysicalMaterial({
+    color: '#0e0e10', roughness: 0.55, clearcoat: 0.3, clearcoatRoughness: 0.6,
+    bumpMap: grainTex(), bumpScale: 0.6, sheen: 0.4, sheenRoughness: 0.5, sheenColor: new THREE.Color('#3a3a40'), side: THREE.DoubleSide,
+  }));
 }
 
 export function headMaterial(type: HeadType) {
@@ -376,9 +480,11 @@ export function headMaterial(type: HeadType) {
         return new THREE.MeshStandardMaterial({ color: '#ffffff', map: calfTex(), roughness: 0.8, side: THREE.DoubleSide });
       default:
         // クリア / センタードット（ドットは別メッシュ）
+        // 透けるフィルム（屈折つき透過）。胴の内側や反対側のヘッドが実際に透けて見える。
         return new THREE.MeshPhysicalMaterial({
-          color: '#e6eef2', roughness: 0.06, transparent: true, opacity: 0.24, envMapIntensity: 0.3,
-          clearcoat: 1, clearcoatRoughness: 0.05, depthWrite: false, side: THREE.DoubleSide,
+          color: '#f2f6f8', roughness: 0.07, transmission: 1, ior: 1.65, thickness: 0.0003,
+          attenuationColor: new THREE.Color('#e8f0e4'), attenuationDistance: 0.02,
+          clearcoat: 1, clearcoatRoughness: 0.04, specularIntensity: 1, side: THREE.DoubleSide,
         });
     }
   });

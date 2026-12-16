@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { INCH, type DrumItem, type DrumKind, type Kit } from '../model';
 import { Bag, ringM } from './geo';
 import {
@@ -44,6 +45,11 @@ const WOOD_HOOP = bevel([[0.004, 0.012], [0.016, 0.012], [0.016, -0.026], [0.004
 const HEAD_COLLAR: [number, number][] = [
   [-0.0042, 0.0015], [-0.002, 0.0013], [0.0002, 0.0003], [0.002, -0.002], [0.0031, -0.0055], [0.0033, -0.013],
 ];
+
+/** 角を丸めた箱（鋳物・プレス部品の縁にハイライトが乗る） */
+function rbox(w: number, h: number, d: number, r = Math.min(w, h, d) * 0.3) {
+  return new RoundedBoxGeometry(w, h, d, 2, r);
+}
 
 function stadium(w: number, h: number) {
   const s = new THREE.Shape();
@@ -182,10 +188,17 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       const y = (d: number) => (side === 1 ? -d : -D + d); // ヘッド面からの距離 → y
       if (isKick) {
         // フープに掛かるクロー
-        bag.add(metal, new THREE.BoxGeometry(0.024, 0.006, 0.02), ringM(a, R + 0.0125, y(-0.015)));
-        bag.add(metal, new THREE.BoxGeometry(0.006, 0.012, 0.02), ringM(a, R + 0.0035, y(-0.007)));
-        bag.add(metal, new THREE.BoxGeometry(0.008, 0.046, 0.022), ringM(a, R + 0.021, y(0.008)));
+        bag.add(metal, rbox(0.024, 0.006, 0.02), ringM(a, R + 0.0125, y(-0.015)));
+        bag.add(metal, rbox(0.006, 0.012, 0.02), ringM(a, R + 0.0035, y(-0.007)));
+        bag.add(metal, rbox(0.008, 0.046, 0.022), ringM(a, R + 0.021, y(0.008)));
+        bag.add(rubber, rbox(0.0262, 0.0016, 0.0215, 0.0006), ringM(a, R + 0.0125, y(-0.0118))); // フープを傷めないゴム
+        // T 字のテンションロッド（手で回す取っ手）
         bag.add(metal, new THREE.CylinderGeometry(0.0036, 0.0036, 0.009, 4), ringM(a, rodR, y(-0.0225)));
+        bag.add(metal, new THREE.CylinderGeometry(0.0032, 0.0032, 0.012, 10), ringM(a, rodR, y(-0.033)));
+        const handle = new THREE.CylinderGeometry(0.0042, 0.0042, 0.05, 12);
+        handle.rotateX(Math.PI / 2);
+        bag.add(metal, handle, ringM(a, rodR, y(-0.04)));
+        for (const e of [1, -1]) bag.add(metal, new THREE.SphereGeometry(0.0046, 12, 8).translate(0, 0, e * 0.025), ringM(a, rodR, y(-0.04)));
       } else {
         // ワッシャー + 四角頭のテンションボルト
         bag.add(metal, new THREE.CylinderGeometry(0.0058, 0.0058, 0.0014, 14), ringM(a, rodR, y(0.0133)));
@@ -233,7 +246,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     bag.add(metal, lugBody(1.15, sh / 0.05), ringM(0, Rs, -D / 2));
     bag.add(rubber, lugGasket(sh / 0.05), ringM(0, Rs - 0.0002, -D / 2));
     bag.add(metal, new THREE.CylinderGeometry(0.0055, 0.0055, 0.012, 14), ringM(0, Rs + 0.014, -D / 2 + sh / 2 + 0.006)); // 張り調整ノブ
-    const lever = new THREE.BoxGeometry(0.006, 0.034, 0.011);
+    const lever = rbox(0.006, 0.034, 0.011);
     lever.rotateZ(-0.5);
     bag.add(metal, lever, ringM(0, Rs + 0.026, -D / 2 + 0.006));
     bag.add(metal, lugBody(0.8, Math.min(0.035, D * 0.36) / 0.05), ringM(Math.PI, Rs, -D * 0.66));
@@ -243,7 +256,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     wires.translate(0, -D - 0.0046, 0);
     bag.add(snareWireMaterial(), wires);
     for (const s of [1, -1]) {
-      const plate = new THREE.BoxGeometry(0.014, 0.0016, 0.05);
+      const plate = rbox(0.014, 0.0016, 0.05, 0.0006);
       plate.translate(s * R * 0.86, -D - 0.0046, 0);
       bag.add(metal, plate);
     }

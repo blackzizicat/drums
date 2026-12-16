@@ -29,7 +29,8 @@ export class Bag {
       if (!merged) continue;
       if (flat.length > 1) flat.forEach((g) => g.dispose());
       const mesh = new THREE.Mesh(merged, mat);
-      mesh.castShadow = !mat.transparent;
+      // 透けるもの（アルファや透過フィルム）は影を落とさない
+      mesh.castShadow = !mat.transparent && !((mat as THREE.MeshPhysicalMaterial).transmission > 0);
       mesh.receiveShadow = true;
       if (mat.transparent) mesh.renderOrder = 2;
       target.add(mesh);

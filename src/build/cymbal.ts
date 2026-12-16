@@ -33,7 +33,16 @@ function cymbalGeometry(kind: CymbalKind, diameter: number) {
     if (kind === 'china' && s > 0.8) y += ((s - 0.8) / 0.2) ** 1.4 * R * 0.09; // 反り返ったエッジ
     top.push(new THREE.Vector2(rb + (R - rb) * s, y));
   }
-  const pts = [...top, ...top.slice().reverse().map((p) => new THREE.Vector2(p.x, p.y - THICK))];
+  // 厚みはカップ付近が厚く、エッジへ向けて薄くなる（実物は約 2.5mm → 0.7mm）。エッジは丸める。
+  const thick = (x: number) => {
+    const s = Math.min(1, Math.max(0, (x - r0) / (R - r0)));
+    return THICK * (1.9 - 1.35 * s);
+  };
+  const under = top.slice().reverse().map((p) => new THREE.Vector2(p.x, p.y - thick(p.x)));
+  const last = top[top.length - 1];
+  const tEdge = thick(last.x);
+  const lip = [0.35, 0.7].map((k) => new THREE.Vector2(last.x + tEdge * 0.45 * Math.sin(k * Math.PI), last.y - tEdge * k));
+  const pts = [...top, ...lip, ...under];
   return new THREE.LatheGeometry(pts, 128);
 }
 

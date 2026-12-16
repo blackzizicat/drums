@@ -5,6 +5,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { buildThrone } from './build/hardware';
 import { concreteTexture, plankTexture, rugTexture } from './build/materials';
 import { REAL, applySet } from './assets';
@@ -136,7 +137,8 @@ export class Stage {
     r.toneMapping = THREE.NeutralToneMapping; // 選んだ色が濁らない
     r.toneMappingExposure = 1.0;
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    // PCFSoftShadowMap は r186 で廃止。PCF + shadow.radius でぼかす
+    r.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene.environment = REAL.env ? realEnvironment(r, REAL.env) : studioEnvironment(r);
     this.scene.environmentRotation.y = REAL.envRotation;
@@ -153,22 +155,33 @@ export class Stage {
     // ノイズ除去を強めに（弱いと暗部に白い点が残る）
     gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 12, radiusExponent: 1, rings: 3, samples: 16 });
     this.composer.addPass(gtao);
+    // 金属やラッカーに映る光源のきらめきだけを、レンズのにじみとして足す（トーンマッピング前の明るさで判定）
+    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.22, 0.32, 2.4));
     this.composer.addPass(new ShaderPass(VignetteShader));
     this.composer.addPass(new OutputPass());
 
     // ライト
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#30281f', 0.35));
+    // 環境マップが主な補助光なので、半球光は控えめに（強いと陰影が平らになる）
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#30281f', 0.18));
     const key = (this.key = new THREE.DirectionalLight('#fff4e6', 2.6));
     key.position.set(2.6, 5, 3.2);
     key.castShadow = true;
     key.shadow.mapSize.set(4096, 4096);
     key.shadow.bias = -0.0003;
     key.shadow.normalBias = 0.012;
-    key.shadow.radius = 5;
+    key.shadow.radius = 4;
     Object.assign(key.shadow.camera, { left: -2.6, right: 2.6, top: 2.6, bottom: -2.6, near: 0.5, far: 14 });
     this.scene.add(key);
     const rim = new THREE.DirectionalLight('#bcd4ff', 0.9);
     rim.position.set(-3, 2.5, -3);
+    // 実際のスタジオのように影が 2 方向に出る。こちらは薄く大きくぼかす
+    rim.castShadow = true;
+    rim.shadow.mapSize.set(2048, 2048);
+    rim.shadow.bias = -0.0004;
+    rim.shadow.normalBias = 0.02;
+    rim.shadow.radius = 9;
+    rim.shadow.intensity = 0.55;
+    Object.assign(rim.shadow.camera, { left: -2.6, right: 2.6, top: 2.6, bottom: -2.6, near: 0.5, far: 12 });
     this.scene.add(rim);
     for (const [color, x] of [['#ff2d86', -2.4], ['#2d6bff', 2.4]] as const) {
       const s = new THREE.SpotLight(color, 26, 12, 0.55, 0.8, 1.4);
