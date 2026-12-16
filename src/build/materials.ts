@@ -431,7 +431,7 @@ export function innerShellMaterial() {
 }
 
 const HARDWARE: Record<HardwareFinish, { color: string; roughness: number }> = {
-  // クロムの反射率は約 55%（線形）。sRGB で #c4c5c5 前後。真っ白にすると銀色に見えて CG っぽくなる
+  // 金属の基本色は実測値に寄せる（Filament の資料で鉄は sRGB #c4c6c6）。真っ白にすると銀色に見えて CG っぽくなる
   chrome: { color: '#c6c7c9', roughness: 0.06 },
   black: { color: '#1b1b1e', roughness: 0.28 },
   gold: { color: '#dcb55c', roughness: 0.12 },
