@@ -234,7 +234,8 @@ export class KitView {
     } else if (item.kind === 'tom') {
       const R = (item.diameter * INCH) / 2;
       const D = item.depth * INCH;
-      const attach = bodyW(0, -D / 2, R + 0.03);
+      // DW STM の TB12 ブラケットの下側（打面近く）にアームが入る
+      const attach = bodyW(0, -0.058, R + 0.043);
       const kick = kickMountFor(this.kit, item);
       if (kick) {
         // バスドラムのタムホルダーから生やす
