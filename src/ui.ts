@@ -4,6 +4,7 @@ import {
   type CymbalItem, type CymbalKind, type DrumItem, type ItemKind, type Kit, type KitItem,
 } from './model';
 import type { CameraPreset } from './stage';
+import type { Fx } from './fx';
 
 export interface UIActions {
   camera(p: CameraPreset): void;
@@ -18,6 +19,9 @@ export interface UIActions {
   edit(fn: (item: KitItem) => void, moved?: boolean): void;
   /** キット全体（カラー等）を書き換える */
   editKit(fn: (kit: Kit) => void): void;
+  /** 見た目の効果の現在値と変更 */
+  fx(): Fx;
+  setFx(fx: Fx): void;
 }
 
 type Child = Node | string | null | false | undefined;
@@ -67,6 +71,7 @@ export class UI {
       ...CAMERAS.map(([p, label]) => h('button', { class: 'pill', onclick: () => this.act.camera(p) }, label)),
       h('div', { class: 'rail-gap' }),
       h('button', { class: 'pill', onclick: () => this.toast(`背景: ${this.act.nextBackdrop()}`) }, '背景'),
+      h('button', { class: 'pill', onclick: () => this.openFxMenu() }, '画質'),
     );
     this.right.replaceChildren(
       h('button', { class: 'pill accent', onclick: () => this.openAddMenu() }, '＋ 追加'),
@@ -90,6 +95,31 @@ export class UI {
         h('div', { class: 'grid' },
           ...ADD_KINDS.map((k) => h('button', { class: 'tile', onclick: () => { this.closeOverlay(); this.act.add(k); } }, KIND_LABEL[k])),
         ),
+      ),
+    );
+    this.overlay.classList.add('show');
+    this.overlay.onclick = () => this.closeOverlay();
+  }
+
+  private openFxMenu() {
+    const row = (label: string, key: keyof Fx) => {
+      const fx = this.act.fx();
+      return h('div', { class: 'section' },
+        h('div', { class: 'sec-title' }, label),
+        h('div', { class: 'chips' },
+          ...([[true, 'オン'], [false, 'オフ']] as const).map(([on, text]) =>
+            h('button', {
+              class: fx[key] === on ? 'chip on' : 'chip',
+              onclick: () => { this.act.setFx({ ...this.act.fx(), [key]: on }); this.openFxMenu(); },
+            }, text)),
+        ),
+      );
+    };
+    this.overlay.replaceChildren(
+      h('div', { class: 'sheet', onclick: (e: Event) => e.stopPropagation() },
+        h('div', { class: 'sheet-title' }, '画質'),
+        row('光のにじみ（金属のきらめき）', 'bloom'),
+        row('2 つ目の薄い影', 'rimShadow'),
       ),
     );
     this.overlay.classList.add('show');

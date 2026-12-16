@@ -5,6 +5,7 @@ import { createItem, faceThrone, itemTitle, loadKit, placementLimits, presetKit,
 import { BACKDROPS, Stage } from './stage';
 import { UI } from './ui';
 import { loadRealAssets } from './assets';
+import { loadFx, saveFx } from './fx';
 
 // 実写素材（HDRI・テクスチャ）を先に読み込む。無ければ手続き生成の素材で動く。
 await loadRealAssets();
@@ -14,6 +15,8 @@ const view = new KitView(kit);
 stage.scene.add(view.group);
 view.rebuildAll();
 stage.setBackdrop(kit.background);
+let fx = loadFx();
+stage.applyFx(fx);
 
 let selectedId: string | null = null;
 const selected = () => kit.items.find((i) => i.id === selectedId) ?? null;
@@ -141,6 +144,12 @@ const ui = new UI({
     fn(kit);
     view.rebuildAll();
     saveKit(kit);
+  },
+  fx: () => fx,
+  setFx: (next) => {
+    fx = next;
+    stage.applyFx(fx);
+    saveFx(fx);
   },
 });
 
