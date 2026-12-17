@@ -13,7 +13,7 @@
 
 部品（GLB のノード名）:
   kick_claw   バスドラムのクロー（鋳物。高ポリから法線・AO を焼き込み）。当て（フェルト・ゴム）はコード側
-  kick_trod   T 字のテンションロッドの取っ手とワッシャー（ロッドの軸はコード側でネジ山付きの円柱）
+  kick_bolt   角頭のテンションボルトとワッシャー（ロッドの軸はコード側でネジ山付きの円柱）
 """
 import math
 import os
@@ -38,7 +38,7 @@ HOOP_IN, HOOP_OUT = 0.004 - ROD, 0.016 - ROD   # 木製フープの内側・外�
 HOOP_TOP = 0.012              # フープの上面（ヘッド面から外へ）
 PAD_T = 0.0016                # 当ての厚み（コード側で描く）
 CLAW_Z0 = HOOP_TOP + PAD_T    # クローの裏面
-BOSS_TOP = 0.0215             # ロッドが通る筒の上端（T ロッドのワッシャーが乗る）
+BOSS_TOP = 0.0215             # ロッドが通る筒の上端（角頭ボルトのワッシャーが乗る）
 KICK = {'clawZ0': CLAW_Z0, 'bossTop': BOSS_TOP, 'bossBottom': 0.004}
 
 
@@ -78,34 +78,21 @@ def build_claw(coll):
     return lo, hi
 
 
-def build_trod(coll):
-    """T 字の取っ手。ワッシャー → 首 → 横棒（中央がふくらみ、両端は球）"""
+def build_kick_bolt(coll):
+    """角頭のテンションボルト（ドラムキーで回す四角頭）とワッシャー。クローの筒の上面に座る"""
     zw = BOSS_TOP
-    parts = []
-    washer = S.lathe('trod_washer', S.round_corners([(0.0028, zw), (0.0064, zw), (0.0064, zw + 0.0012), (0.0028, zw + 0.0012), (0.0028, zw)], 0.0003, 3),
+    washer = S.lathe('kb_washer', S.round_corners([(0.0028, zw), (0.0064, zw), (0.0064, zw + 0.0012), (0.0028, zw + 0.0012), (0.0028, zw)], 0.0003, 3),
                      seg=48, closed=True, coll=coll)
-    stem_prof = [(0.0, zw + 0.0012), (0.0047, zw + 0.0012), (0.0047, zw + 0.0035), (0.0042, zw + 0.0045),
-                 (0.0040, zw + 0.0105), (0.0, zw + 0.0105)]
-    parts.append(S.lathe('trod_stem', stem_prof, seg=48, coll=coll))
-    bar_z = zw + 0.0135
-    # 横棒: Z 軸まわりの回転体で作ってから Y 方向へ寝かせる
-    half = 0.0235
-    bar_prof = [(0.0, -half - 0.0049)]
-    for k in range(9):
-        a = math.pi * (1 - k / 16)
-        bar_prof.append((0.0049 * math.sin(a), -half + 0.0049 * math.cos(a)))
-    bar_prof += [(0.0036, -half + 0.006), (0.0040, -0.008), (0.0047, 0.0), (0.0040, 0.008), (0.0036, half - 0.006)]
-    for k in range(8, -1, -1):
-        a = math.pi * (k / 16)
-        bar_prof.append((0.0049 * math.sin(a), half + 0.0049 * math.cos(a)))
-    bar_prof.append((0.0, half + 0.0049))
-    bar = S.lathe('trod_bar', bar_prof, seg=40, coll=coll)
-    bar.data.transform(Matrix.Translation((0, 0, bar_z)) @ Matrix.Rotation(math.pi / 2, 4, 'X'))
-    parts.append(bar)
-    hi = S.join(parts, 'kick_trod_high')
-    S.remesh(hi, 0.00012, smooth_iter=5)
-    lo = S.decimated_copy(hi, 1400, 'kick_trod')
-    return lo, hi, washer
+    S.smooth(washer, 50)
+    z = zw + 0.0012
+    collar = S.cylinder('kb_collar', (0, 0, z + 0.0009), 0.0050, 0.0018, seg=40, coll=coll, bevel=0.0004)
+    head = S.box('kb_sq', (0, 0, z + 0.0018 + 0.0030), (0.0060, 0.0060, 0.0060), bevel=0.0006, seg=3, coll=coll)
+    top = S.cylinder('kb_top', (0, 0, z + 0.0018 + 0.0063), 0.0040, 0.0007, seg=40, coll=coll, bevel=0.0002)
+    o = S.join([washer, collar, head, top], 'kick_bolt')
+    S.smooth(o, 40)
+    S.smart_uv(o)
+    S.triangulate(o)
+    return o
 
 
 def export_glb(objs):
@@ -126,7 +113,7 @@ def export_glb(objs):
 
 
 def assemble_kick_corner(P, coll):
-    """描画の確認用: 22" バスドラムの縁の一部（木製フープ・当て・クロー・T ロッド・ロッド）"""
+    """描画の確認用: 22" バスドラムの縁の一部（木製フープ・当て・クロー・角頭ボルト・ロッド）"""
     R = 22 * S.INCH / 2
     lac = S.pbr('lacquer', (0.20, 0.012, 0.014), rough=0.32, coat=1.0, coat_rough=0.015)
     felt = S.pbr('felt', (0.025, 0.025, 0.027), rough=0.95)
@@ -145,7 +132,7 @@ def assemble_kick_corner(P, coll):
         a = (i + 0.5) / n * math.tau + math.pi / 2
         m = S.ring_m(a, R + ROD, 0)
         S.place(P['kick_claw'], f'claw{i}', m, coll)
-        S.place(P['kick_trod'], f'trod{i}', m, coll)
+        S.place(P['kick_bolt'], f'kbolt{i}', m, coll)
         pad = S.box(f'pad{i}', (HOOP_IN + 0.006, 0, HOOP_TOP + PAD_T / 2), (0.013, 0.032, PAD_T), bevel=0.0005, seg=2, coll=coll)
         pad.matrix_world = m; S.set_mat(pad, felt)
         rod = S.cylinder(f'rod{i}', (0, 0, (KICK['bossBottom'] - 0.08) / 2), 0.0025, KICK['bossBottom'] + 0.08, seg=16, coll=coll)
@@ -166,17 +153,9 @@ def main():
     bpy.data.objects.remove(hi, do_unlink=True)
     P['kick_claw'] = lo
 
-    lo, hi, washer = build_trod(work)
-    print(f'kick_trod: high {len(hi.data.polygons)} -> low {len(lo.data.polygons)}')
-    tex = S.bake_part(lo, hi, 'kick_trod', 512, ao=False)
-    bpy.data.objects.remove(hi, do_unlink=True)
-    # ワッシャーは焼き込みなしで足す（取っ手と同じ素材にするため、焼き込み後に UV を合わせて結合）
-    S.smart_uv(washer)
-    S.triangulate(washer)
-    S.smooth(washer, 50)
-    trod = S.join([lo, washer], 'kick_trod')
-    S.set_mat(trod, S.pbr('kick_trod', S.CHROME, metal=1, rough=0.08, nrm_img=tex['nrm']))
-    P['kick_trod'] = trod
+    kb = build_kick_bolt(work)
+    S.set_mat(kb, S.pbr('kick_bolt', S.CHROME, metal=1, rough=0.08))
+    P['kick_bolt'] = kb
 
     for o in P.values():
         print(f'  {o.name}: {len(o.data.polygons)} faces')

@@ -223,8 +223,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   // Blender で作った DW Collector's の部品（GLB）を使うスネア。ストレイナーの高さが要るので 5" 以上の深さに限る
   const glb = isSnare && spec.lug === 'turret' && hasParts() && item.depth >= 5;
   const flip = new THREE.Matrix4().makeRotationX(Math.PI);
-  // バスドラムのクローと T ロッドは Blender の部品（kit-parts.glb）。形はメーカー共通
-  const kickGlb = isKick && hasPart('kick_claw') && hasPart('kick_trod');
+  // バスドラムのクローと角頭ボルトは Blender の部品（kit-parts.glb）。形はメーカー共通
+  const kickGlb = isKick && hasPart('kick_claw') && hasPart('kick_bolt');
   // タレットラグのタム・フロアタム・浅いスネアも、スネアと同じ Blender のラグ・ボルト・ワッシャーを使う
   // （ロッドの軸が胴の表面から 13.5mm で同じ。バスドラムはロッドが外にあるので従来の形）
   const lugGlb = glb || (!isKick && spec.lug === 'turret' && hasParts());
@@ -323,7 +323,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         const at = ringM(a, rodR, y(0)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
         bag.add(partMaterial('kick_claw', kit.hardware), partGeometry('kick_claw'), at.clone());
         bag.fine(() => {
-          bag.add(partMaterial('kick_trod', kit.hardware), partGeometry('kick_trod'), at.clone());
+          bag.add(partMaterial('kick_bolt', kit.hardware), partGeometry('kick_bolt'), at.clone());
           bag.add(spec.clawPad === 'felt' ? felt : rubber, rbox(0.013, KICK_GLB.padT, 0.032, 0.0005),
             ringM(a, rodR + KICK_GLB.padX, y(-(KICK_GLB.hoopTop + KICK_GLB.padT / 2))));
         });
