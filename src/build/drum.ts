@@ -76,6 +76,31 @@ function stadium(w: number, h: number) {
   return s;
 }
 
+/**
+ * バスドラムのクローの上面。平らな板だと正面から見たとき鏡のように暗い背景だけを映して黒い四角に見えるので、
+ * 実物どおり角の丸い四角の舌のように盛り上げる（上面がなだらかに曲がり、天井や照明が映る）。
+ * 原点 = 底面の中心、+X = 外向き（幅 26mm）、Z = 円周方向（46mm）、+Y = 上（高さ 4.5mm）。
+ */
+let clawTemplate: THREE.BufferGeometry | null = null;
+function clawTop() {
+  if (!clawTemplate) {
+    const g = new THREE.SphereGeometry(1, 28, 10, 0, Math.PI * 2, 0, Math.PI / 2);
+    const pos = g.attributes.position;
+    const sq = (v: number, p: number) => Math.sign(v) * Math.pow(Math.abs(v), 2 / p);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      const rho = Math.min(1, Math.hypot(x, z));
+      const th = Math.atan2(z, x);
+      // 足元の形を角の丸い四角に（超楕円）、断面は上が平らで縁が丸い形に
+      pos.setXYZ(i, rho * sq(Math.cos(th), 5), Math.pow(Math.max(0, 1 - Math.pow(rho, 3)), 1 / 3), rho * sq(Math.sin(th), 5));
+    }
+    g.scale(0.013, 0.0045, 0.023);
+    g.computeVertexNormals();
+    clawTemplate = g;
+  }
+  return clawTemplate.clone();
+}
+
 // ラグは面取りした鋳物の形。作るのが重いので雛形を使い回す。
 let lugTemplate: THREE.BufferGeometry | null = null;
 let gasketTemplate: THREE.BufferGeometry | null = null;
@@ -290,11 +315,12 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       const y = (d: number) => (sd === 1 ? -d : -D + d); // ヘッド面からの距離 → y
       if (isKick) {
         // フープに掛かるダイキャストのクロー。DW の部品は長さ 2-1/4"・幅 2"。当てはフェルトかゴム
-        bag.add(metal, rbox(0.026, 0.006, 0.051, 0.0025), ringM(a, R + 0.0125, y(-0.015)));
+        bag.add(metal, clawTop(), ringM(a, R + 0.0125, y(-0.0136)).multiply(sd === 1 ? new THREE.Matrix4() : flip));
         bag.add(metal, rbox(0.006, 0.012, 0.04, 0.002), ringM(a, R + 0.0035, y(-0.007)));
         bag.add(metal, rbox(0.009, 0.05, 0.02), ringM(a, R + 0.021, y(0.0105)));
         bag.fine(() => {
-          bag.add(spec.clawPad === 'felt' ? felt : rubber, rbox(0.0262, 0.0016, 0.05, 0.0006), ringM(a, R + 0.0125, y(-0.0118)));
+          // 当てはクローとフープの間に挟まり、縁が少し見える程度（大きいと黒い板に見える）
+          bag.add(spec.clawPad === 'felt' ? felt : rubber, rbox(0.014, 0.0016, 0.044, 0.0006), ringM(a, R + 0.010, y(-0.0128)));
           // T 字のテンションロッド（手で回す取っ手）
           bag.add(metal, new THREE.CylinderGeometry(0.0036, 0.0036, 0.009, 4), ringM(a, rodR, y(-0.0225)));
           bag.add(metal, new THREE.CylinderGeometry(0.0032, 0.0032, 0.012, 10), ringM(a, rodR, y(-0.033)));
