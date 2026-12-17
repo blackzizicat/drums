@@ -2,11 +2,40 @@ import * as THREE from 'three';
 import { THRONE } from '../model';
 import { Bag, ball, cyl, plank, rod, v } from './geo';
 import { leatherMaterial, rubberMaterial, standMaterial } from './materials';
+import { hasPart, partGeometry, partMaterial } from './parts';
+
+// Blender の部品（stand-parts.glb、blender/stand_dw.py）。寸法の基準はパイプの半径 12mm
+const STAND_T = 0.012;
+/** 三脚の種類: [脚の付け根の高さ, 床での脚先の半径]。stand_dw.py の TRIPODS と同じ。脚の長さは種類ごとに決まっている */
+const TRIPODS: Record<string, [number, number]> = { cymbal: [0.34, 0.3], hihat: [0.3, 0.25], snare: [0.26, 0.27], throne: [0.27, 0.28] };
+const BRACE_LOWER = (hubY: number) => Math.max(0.05, hubY * 0.3);
+
+function tripodKind(hubY: number, spread: number) {
+  for (const [k, [h, s]] of Object.entries(TRIPODS)) {
+    if (Math.abs(h - hubY) < 1e-6 && Math.abs(s - spread) < 1e-6 && hasPart('legs_' + k)) return k;
+  }
+  return null;
+}
+
+/** 部品を p に置き、ローカル +X をワールドの角度 dir（(cos, 0, sin) の向き）へ回す */
+function standM(p: THREE.Vector3, dir: number, scale = 1) {
+  return new THREE.Matrix4().makeTranslation(p.x, p.y, p.z)
+    .multiply(new THREE.Matrix4().makeRotationY(-dir))
+    .multiply(new THREE.Matrix4().makeScale(scale, scale, scale));
+}
+
+function addPart(bag: Bag, name: string, M: THREE.Matrix4) {
+  bag.add(partMaterial(name), partGeometry(name), M);
+}
 
 // スタンド類はすべてワールド座標で組み立てる（床は y=0）。
 
 /** 締め付け部（カラー + 蝶ボルト）。dir はボルトの出る水平方向（ラジアン）。 */
 export function clampJoint(bag: Bag, p: THREE.Vector3, tubeR: number, dir: number) {
+  if (hasPart('stand_clamp')) {
+    addPart(bag, 'stand_clamp', standM(p, dir, tubeR / STAND_T));
+    return;
+  }
   const chrome = standMaterial();
   const dx = Math.cos(dir), dz = Math.sin(dir);
   bag.add(chrome, cyl(p, tubeR + 0.0055, 0.03));
@@ -25,6 +54,10 @@ export function clampJoint(bag: Bag, p: THREE.Vector3, tubeR: number, dir: numbe
  * 割り（スリット）の両側の耳と、それを締める小ボルトの頭が付く。
  */
 export function memoryLock(bag: Bag, p: THREE.Vector3, tubeR: number, dir: number) {
+  if (hasPart('stand_memlock')) {
+    addPart(bag, 'stand_memlock', standM(p, dir, tubeR / STAND_T));
+    return;
+  }
   const chrome = standMaterial();
   const dx = Math.cos(dir), dz = Math.sin(dir);
   bag.add(chrome, cyl(p, tubeR + 0.0045, 0.012, 24));
@@ -46,10 +79,20 @@ export function memoryLock(bag: Bag, p: THREE.Vector3, tubeR: number, dir: numbe
 
 /** ダブルレッグの三脚 */
 export function tripod(bag: Bag, base: THREE.Vector3, hubY: number, spread: number, phase = 0) {
+  const kind = tripodKind(hubY, spread);
+  if (kind && hasPart('tripod_hub') && hasPart('tripod_brace')) {
+    // 脚の付け根（蝶ボルト付き）・下の支えの輪・脚・ゴム足は Blender の部品。脚の向きは phase から 120° おき
+    addPart(bag, 'tripod_hub', standM(v(base.x, hubY, base.z), phase));
+    addPart(bag, 'tripod_brace', standM(v(base.x, BRACE_LOWER(hubY), base.z), phase));
+    addPart(bag, 'legs_' + kind, standM(v(base.x, 0, base.z), phase));
+    addPart(bag, 'feet_' + kind, standM(v(base.x, 0, base.z), phase));
+    memoryLock(bag, v(base.x, hubY + 0.03, base.z), 0.012, phase + Math.PI / 3);
+    return;
+  }
   const chrome = standMaterial();
   const rubber = rubberMaterial();
   const hub = v(base.x, hubY, base.z);
-  const lower = v(base.x, Math.max(0.05, hubY * 0.3), base.z);
+  const lower = v(base.x, BRACE_LOWER(hubY), base.z);
   for (let k = 0; k < 3; k++) {
     const a = phase + (k * Math.PI * 2) / 3;
     const foot = v(base.x + Math.cos(a) * spread, 0.016, base.z + Math.sin(a) * spread);
@@ -87,9 +130,15 @@ export function boomStand(bag: Bag, base: THREE.Vector3, attach: THREE.Vector3, 
   const horiz = v(attach.x - top.x, 0, attach.z - top.z);
   const dir = Math.atan2(horiz.z, horiz.x);
   const axis = v(-Math.sin(dir), 0, Math.cos(dir));
-  bag.add(chrome, rod(top.clone().addScaledVector(axis, -0.013), top.clone().addScaledVector(axis, 0.013), 0.021, 24));
-  bag.add(chrome, rod(top.clone().addScaledVector(axis, 0.013), top.clone().addScaledVector(axis, 0.04), 0.0035, 8));
-  bag.add(chrome, ball(top.clone().addScaledVector(axis, 0.043), 0.008));
+  if (hasPart('stand_tilter')) {
+    // Blender のギア: 回転の軸がローカル +X。パイプを受ける筒（ローカル x = -6.8mm）がパイプの真上に来るようずらす
+    const ax = Math.atan2(axis.z, axis.x);
+    addPart(bag, 'stand_tilter', standM(top.clone().addScaledVector(axis, 0.0068), ax));
+  } else {
+    bag.add(chrome, rod(top.clone().addScaledVector(axis, -0.013), top.clone().addScaledVector(axis, 0.013), 0.021, 24));
+    bag.add(chrome, rod(top.clone().addScaledVector(axis, 0.013), top.clone().addScaledVector(axis, 0.04), 0.0035, 8));
+    bag.add(chrome, ball(top.clone().addScaledVector(axis, 0.043), 0.008));
+  }
   // ブームは支点の反対側にも少し伸ばす
   const back = top.clone().add(top.clone().sub(attach).normalize().multiplyScalar(0.1));
   bag.add(chrome, rod(back, attach, 0.006));

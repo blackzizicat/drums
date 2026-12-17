@@ -7,8 +7,9 @@ import { hardwareSpec } from './materials';
 // 部品は「原点 = 胴の表面、+X = 外向き、Y = 胴の軸」で作ってあり、ringM でそのまま置ける。
 // 読み込めなかったときは PARTS が空のままになり、drum.ts は従来のコードで作った形を使う。
 
-// snare-parts.glb: スネアの部品（blender/snare_dw.py）、kit-parts.glb: バスドラムなどの金具（blender/kit_dw.py）
-const URLS = ['snare-parts.glb', 'kit-parts.glb'].map((f) => `${import.meta.env.BASE_URL}models/${f}`);
+// snare-parts.glb: スネアの部品（blender/snare_dw.py）、kit-parts.glb: バスドラムなどの金具（blender/kit_dw.py）、
+// stand-parts.glb: スタンドの金具と三脚の脚（blender/stand_dw.py）
+const URLS = ['snare-parts.glb', 'kit-parts.glb', 'stand-parts.glb'].map((f) => `${import.meta.env.BASE_URL}models/${f}`);
 
 interface Part {
   geometry: THREE.BufferGeometry;
