@@ -16,7 +16,7 @@
   tripod_hub     三脚の脚の付け根（3 か所の耳と軸ピン、脚の開きを締める蝶ボルト）。耳は +X から 120° おき、
                  蝶ボルトは Three.js の角度 +60°（Blender では -60°）。脚の上端は耳の軸ピン（半径 HUB_PIN）に付く
   tripod_brace   三脚の下の支えの輪（3 か所の小さな耳）。支えの棒の下端は半径 BRACE_PIN
-  legs_<種類>    三脚の脚（2 本組みの脚・支えの棒。クローム）。原点 = 床とパイプの軸の交点。種類ごとに脚の長さが決まっている
+  legs_<種類>    三脚の脚（平たい帯板 2 枚を合わせた脚と支え。クローム）。原点 = 床とパイプの軸の交点。種類ごとに脚の長さが決まっている
   feet_<種類>    同 ゴム足
                  種類（TRIPODS）: cymbal・hihat・snare・throne。脚の付け根の高さと床での開き（半径）はアプリの値と同じ
   stand_tilter   ブームの角度を変えるギア（2 枚の歯付き円盤と蝶ボルト）。回転の軸は +X、蝶ボルトは +X の先。
@@ -42,8 +42,12 @@ T = 0.012          # 基準のパイプの半径
 HUB_PIN = 0.025    # 三脚の脚の上端（軸ピン）の、パイプの軸からの距離
 BRACE_PIN = 0.022  # 支えの棒の下端の、パイプの軸からの距離
 HUB_H = 0.040      # 脚の付け根の鋳物の高さ（原点の上下に半分ずつ）
-LEG_R, BRACE_R = 0.0050, 0.0040   # 脚と支えの棒の半径
-LEG_SIDE = 0.0075  # 2 本組みの脚の、中心線から左右への開き
+# 脚は平たい帯板 2 枚（幅 LEG_W・厚さ LEG_T）。中心線から片側への開き: 付け根 LEG_SIDE、中ほど LEG_SPREAD、足先 LEG_FOOT
+LEG_W, LEG_T = 0.016, 0.0030
+LEG_SIDE, LEG_SPREAD, LEG_FOOT = 0.0075, 0.0160, 0.0022
+BRACE_W, BRACE_T = 0.011, 0.0025  # 支えの帯板
+BRACE_SIDE = 0.0063  # 支えの下端の開き（下の輪の耳をはさむ）
+BRACE_AT = 0.50      # 支えが脚に付く位置（脚の上端 0 → 足先 1）
 # 三脚の種類: (脚の付け根の高さ, 床での脚先の半径)。kitView.ts / hardware.ts の値と同じ
 TRIPODS = {'cymbal': (0.34, 0.30), 'hihat': (0.30, 0.25), 'snare': (0.26, 0.27), 'throne': (0.27, 0.28)}
 
@@ -92,35 +96,88 @@ def tripod_points(hub_z, spread, k):
     return a, out, side, top, foot, lower
 
 
+def strip(name, path, side, width, thick, coll, chamfer=0.0006):
+    """平たい帯板: path（点の列）に沿って、幅 width（脚の面内）・厚さ thick（side 方向）の断面を伸ばす。角は小さく面取り"""
+    bm = S.bmesh.new()
+    hw, ht, c = width / 2, thick / 2, min(chamfer, thick / 2 - 1e-5)
+    sec = [(ht, hw - c), (ht - c, hw), (-ht + c, hw), (-ht, hw - c),
+           (-ht, -hw + c), (-ht + c, -hw), (ht - c, -hw), (ht, -hw + c)]
+    rings = []
+    for i, p in enumerate(path):
+        d = (path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]).normalized()
+        v = d.cross(side).normalized()
+        u = v.cross(d).normalized()
+        rings.append([bm.verts.new(p + u * a + v * b) for a, b in sec])
+    n = len(sec)
+    for r0, r1 in zip(rings, rings[1:]):
+        for j in range(n):
+            bm.faces.new((r0[j], r0[(j + 1) % n], r1[(j + 1) % n], r1[j]))
+    bm.faces.new(list(reversed(rings[0])))
+    bm.faces.new(rings[-1])
+    S.bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return S.mesh_obj(name, bm, coll)
+
+
+def leg_spread(u):
+    """2 枚の帯板の、中心線から片側への開き（u = 0 上端 → 1 足先）。中ほどでふくらみ細長い六角形になる"""
+    pts = [(0.0, LEG_SIDE), (0.10, LEG_SIDE), (0.30, LEG_SPREAD), (0.68, LEG_SPREAD), (0.86, LEG_FOOT), (1.0, LEG_FOOT)]
+    for (u0, s0), (u1, s1) in zip(pts, pts[1:]):
+        if u <= u1:
+            return s0 + (s1 - s0) * (u - u0) / (u1 - u0)
+    return pts[-1][1]
+
+
 def build_legs(kind, coll):
-    """三脚の脚: 2 本組みの脚（上端は軸ピンに巻き付く）・支えの棒・ゴム足"""
+    """三脚の脚: 平たい帯板 2 枚を合わせた脚（中ほどで開く）・同じく 2 枚の支え・ゴム足。
+    DW 9000 の二重支えの写真（販売店の商品写真）を手本にした"""
     hub_z, spread = TRIPODS[kind]
     chrome, rubber = [], []
     for k in range(3):
         a, out, side, top, foot, lower = tripod_points(hub_z, spread, k)
-        mid = top.lerp(foot, 0.55)
         dleg = (foot - top).normalized()
+        U = [0.0, 0.10, 0.30, BRACE_AT, 0.68, 0.86, 1.0]
+        mid = top.lerp(foot, BRACE_AT)
         for s in (1, -1):
-            o = side * (LEG_SIDE * s)
-            chrome.append(rod('leg', top + o + dleg * 0.004, foot + o - dleg * 0.004, LEG_R, coll))
-            # 上端: 軸ピンに巻き付く筒
-            chrome.append(rod('leg_eye', top + side * (s * 0.0045), top + side * (s * 0.0105), 0.0062, coll, seg=24))
-            # 支えの棒（下の輪の耳 → 脚の途中）
-            bl = lower + out * BRACE_PIN + side * (s * 0.0045)
-            chrome.append(rod('brace', bl, mid + o * 0.7, BRACE_R, coll, seg=16))
-        # 支えの棒を脚に留める小さな金具
-        chrome.append(rod('brace_clip', mid - side * 0.012, mid + side * 0.012, 0.0055, coll, seg=20))
-        # ゴム足（2 本の脚先をまとめて覆う）
-        boot = ellipsoid('boot', (0, 0, 0), (0.030, 0.019, 0.016), coll, seg=20)
-        boot.data.transform(Matrix.Translation(foot + out * 0.006 + Vector((0, 0, -0.0005))) @ Matrix.Rotation(a, 4, 'Z'))
+            path = [top.lerp(foot, u) + side * (s * leg_spread(u)) for u in U]
+            chrome.append(strip('leg', path, side, LEG_W, LEG_T, coll))
+            # 上端は丸く（軸ピンのまわり）
+            chrome.append(S.cylinder('leg_eye', (0, 0, 0), LEG_W / 2, LEG_T, axis='Y', seg=28, coll=coll))
+            eye = chrome[-1]
+            eye.data.transform(Matrix.Translation(top + side * (s * LEG_SIDE)) @ Matrix.Rotation(a, 4, 'Z'))
+            # 支え（下の輪の耳 → 脚の中ほど。脚の 2 枚の内側に入る）
+            b0 = lower + out * BRACE_PIN + side * (s * BRACE_SIDE)
+            b1 = mid + side * (s * (LEG_SPREAD - LEG_T / 2 - BRACE_T / 2))
+            bpath = [b0, b0.lerp(b1, 0.5), b1]
+            chrome.append(strip('brace', bpath, side, BRACE_W, BRACE_T, coll))
+            be = S.cylinder('brace_eye', (0, 0, 0), BRACE_W / 2, BRACE_T, axis='Y', seg=24, coll=coll)
+            be.data.transform(Matrix.Translation(b0) @ Matrix.Rotation(a, 4, 'Z'))
+            chrome.append(be)
+        # 脚と支えを留める鋲（4 枚を貫く）
+        rv = S.cylinder('rivet', (0, 0, 0), 0.0026, 2 * (LEG_SPREAD + LEG_T / 2 + 0.0008), axis='Y', seg=16, coll=coll,
+                        bevel=0.0006)
+        rv.data.transform(Matrix.Translation(mid) @ Matrix.Rotation(a, 4, 'Z'))
+        chrome.append(rv)
+        # ゴム足: 脚の向きに沿った、少しすぼまった筒。下の縁が床に付く
+        r_lo, r_hi, ln = 0.0135, 0.0118, 0.042
+        dz = -dleg.z
+        end = foot + dleg * ((foot.z - r_lo * math.sqrt(max(0.0, 1 - dz * dz))) / dz)
+        bm = S.bmesh.new()
+        S.bmesh.ops.create_cone(bm, cap_ends=True, segments=28, radius1=r_lo, radius2=r_hi, depth=ln)
+        S.bmesh.ops.translate(bm, vec=(0, 0, ln / 2), verts=bm.verts)
+        boot = S.mesh_obj('boot', bm, coll)
+        q = (-dleg).to_track_quat('Z', 'Y').to_matrix().to_4x4()
+        boot.data.transform(Matrix.Translation(end) @ q)
+        bv = boot.modifiers.new('bv', 'BEVEL')
+        bv.width, bv.segments = 0.0025, 3
+        S.apply_mods(boot)
         rubber.append(boot)
     legs = S.join(chrome, 'legs_' + kind)
-    S.smooth(legs, 60)
+    S.smooth(legs, 30)   # 帯板の平らな面と面取りの角を立てる
     S.smart_uv(legs)
     S.triangulate(legs)
     S.set_mat(legs, S.pbr('legs_' + kind, S.CHROME, metal=1, rough=0.12))
     feet = S.join(rubber, 'feet_' + kind)
-    S.smooth(feet)
+    S.smooth(feet, 50)
     S.smart_uv(feet)
     S.triangulate(feet)
     S.set_mat(feet, S.pbr('feet_' + kind, (0.018, 0.018, 0.019), rough=0.75))
@@ -166,11 +223,11 @@ def build_hub(coll):
     for k in range(3):
         a = -k * math.tau / 3   # Three.js の角度 θ は Blender では -θ
         rot = Matrix.Rotation(a, 4, 'Z')
-        ear = S.box('hub_ear', (0.0215, 0, -0.002), (0.016, 0.024, 0.020), bevel=0.0045, seg=4, coll=coll)
+        ear = S.box('hub_ear', (0.0215, 0, -0.002), (0.016, 0.012, 0.020), bevel=0.0040, seg=4, coll=coll)
         ear.data.transform(rot)
         parts.append(ear)
         # 脚を留める軸ピン（接線方向）。両端は丸いキャップ
-        pin = S.cylinder('hub_pin', (HUB_PIN, 0, -0.002), 0.0042, 0.030, axis='Y', seg=24, coll=coll, bevel=0.001)
+        pin = S.cylinder('hub_pin', (HUB_PIN, 0, -0.002), 0.0042, 0.0225, axis='Y', seg=24, coll=coll, bevel=0.001)
         pin.data.transform(rot)
         parts.append(pin)
     # 脚の開きを締める蝶ボルト（Three.js の +60°）
@@ -187,8 +244,8 @@ def build_brace(coll):
     parts = [collar('br_ring', 0.0170, 0.028, chamfer=0.002, coll=coll)]
     for k in range(3):
         rot = Matrix.Rotation(-k * math.tau / 3, 4, 'Z')
-        ear = S.box('br_ear', (0.019, 0, 0), (0.012, 0.022, 0.016), bevel=0.0038, seg=4, coll=coll)
-        pin = S.cylinder('br_pin', (BRACE_PIN, 0, 0), 0.0034, 0.027, axis='Y', seg=20, coll=coll, bevel=0.0008)
+        ear = S.box('br_ear', (0.019, 0, 0), (0.012, 0.010, 0.016), bevel=0.0034, seg=4, coll=coll)
+        pin = S.cylinder('br_pin', (BRACE_PIN, 0, 0), 0.0034, 0.0185, axis='Y', seg=20, coll=coll, bevel=0.0008)
         for o in (ear, pin):
             o.data.transform(rot)
         parts += [ear, pin]
