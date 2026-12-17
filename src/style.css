@@ -56,6 +56,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .scroll { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; display: flex; flex-direction: column; gap: 10px; -webkit-overflow-scrolling: touch; }
 .scroll > * { flex-shrink: 0; }
 .sec-title { font-size: 11px; color: var(--dim); margin-bottom: 6px; }
+.sec-group { font-size: 11px; color: var(--dim); margin: 14px 0 6px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
 .sec-note { font-size: 10px; color: var(--dim); margin-top: 6px; }
 
 /* ── スライダー ── */

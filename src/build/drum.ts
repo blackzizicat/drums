@@ -218,7 +218,11 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const felt = feltMaterial();
   const head = headMaterial(item.head);
   const kitShell = shellMaterial(kit.shell.color, kit.shell.finish);
-  const shell = metalShell ? snareMetalMaterial(snareShell) : snareShell === 'wood' ? shellMaterial('#c8975a', 'wood') : kitShell;
+  const own = snareShell === 'paint' ? item.shellColor ?? kit.shell : null;
+  const shell = metalShell ? snareMetalMaterial(snareShell)
+    : snareShell === 'wood' ? shellMaterial('#c8975a', 'wood')
+    : own ? shellMaterial(own.color, own.finish)
+    : kitShell;
   const lining = metalShell ? shell : innerShellMaterial();
   // Blender で作った DW Collector's の部品（GLB）を使うスネア。ストレイナーの高さが要るので 5" 以上の深さに限る
   const glb = isSnare && spec.lug === 'turret' && hasParts() && item.depth >= 5;

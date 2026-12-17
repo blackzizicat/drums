@@ -6,7 +6,7 @@ export type DrumKind = 'kick' | 'snare' | 'tom' | 'floor';
 export type CymbalKind = 'hihat' | 'crash' | 'ride' | 'splash' | 'china';
 export type ItemKind = DrumKind | CymbalKind;
 export type HeadType = 'coated' | 'clear' | 'dot' | 'black' | 'calf';
-export type SnareShell = 'brass' | 'steel' | 'wood' | 'matched';
+export type SnareShell = 'brass' | 'steel' | 'wood' | 'paint' | 'matched';
 export type CymbalFinish = 'standard' | 'dry' | 'brilliant';
 export type ShellFinish = 'gloss' | 'satin' | 'wood' | 'sparkle' | 'pearl' | 'burst';
 export type HardwareFinish = 'chrome' | 'black' | 'gold' | 'satin';
@@ -28,6 +28,8 @@ export interface DrumItem extends Placement {
   depth: number;
   head: HeadType;
   snareShell?: SnareShell;
+  /** スネアだけの胴の色（snareShell が 'paint' のとき） */
+  shellColor?: { color: string; finish: ShellFinish };
 }
 
 export interface CymbalItem extends Placement {
@@ -75,7 +77,8 @@ export const SNARE_LABEL: Record<SnareShell, string> = {
   brass: '金属（金）',
   steel: '金属（銀）',
   wood: '木目',
-  matched: 'マッチド',
+  paint: 'スネアだけの色',
+  matched: 'ほかの太鼓と同じ色',
 };
 
 export const FINISH_LABEL: Record<CymbalFinish, string> = {

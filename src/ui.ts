@@ -1,7 +1,7 @@
 import {
   CYMBAL_SIZES, DRUM_SIZES, FINISH_LABEL, HARDWARE_LABEL, HEAD_LABEL, KIND_LABEL, MAKERS, MAKER_LABEL, SHELL_SWATCHES, SNARE_LABEL,
   clamp, faceThrone, itemTitle, placementLimits,
-  type CymbalItem, type CymbalKind, type DrumItem, type ItemKind, type Kit, type KitItem,
+  type CymbalItem, type CymbalKind, type DrumItem, type ItemKind, type Kit, type KitItem, type ShellFinish,
 } from './model';
 import type { CameraPreset } from './stage';
 import { MAKER_SPECS } from './build/makers';
@@ -192,36 +192,56 @@ export class UI {
         ...keys.map((k) => h('button', { class: k === current ? 'chip on' : 'chip', onclick: () => { apply(k); rerender(); } }, labels[k])),
       );
 
+    // 色の見本の並び。選ぶと apply に色と仕上げを渡す（好きな色はつやありにする）
+    const swatches = (cur: { color: string; finish: ShellFinish }, apply: (c: { color: string; finish: ShellFinish }) => void) =>
+      h('div', { class: 'swatches' },
+        ...SHELL_SWATCHES.map((s) => h('button', {
+          class: s.color === cur.color && s.finish === cur.finish ? `sw ${s.finish} on` : `sw ${s.finish}`,
+          style: `--c:${s.color}`, title: s.name, 'aria-label': s.name,
+          onclick: () => { apply({ color: s.color, finish: s.finish }); rerender(); },
+        })),
+        h('label', { class: 'sw custom', title: '好きな色' },
+          h('input', {
+            type: 'color', value: cur.color,
+            oninput: (e: Event) => apply({ color: (e.target as HTMLInputElement).value, finish: cur.finish === 'wood' || cur.finish === 'burst' ? 'gloss' : cur.finish }),
+            onchange: rerender,
+          }),
+        ),
+      );
+
     if (item.type === 'drum') {
       const size = DRUM_SIZES[item.kind];
       section('口径', stepper(item.diameter, size.diameter, (n) => this.act.edit((it) => { (it as DrumItem).diameter = n; })));
       section('深さ', stepper(item.depth, size.depth, (n) => this.act.edit((it) => { (it as DrumItem).depth = n; })));
-      if (item.kind === 'snare') {
-        section('スネアの種類', chips(SNARE_LABEL, ['brass', 'steel', 'wood', 'matched'], item.snareShell ?? 'matched',
-          (k) => this.act.edit((it) => { (it as DrumItem).snareShell = k; })));
-      }
       section('ヘッド', chips(HEAD_LABEL, ['coated', 'clear', 'dot', 'black', 'calf'], item.head,
         (k) => this.act.edit((it) => { (it as DrumItem).head = k; })));
-      section('シェルカラー（キット共通）',
-        h('div', { class: 'swatches' },
-          ...SHELL_SWATCHES.map((s) => h('button', {
-            class: s.color === kit.shell.color && s.finish === kit.shell.finish ? `sw ${s.finish} on` : `sw ${s.finish}`,
-            style: `--c:${s.color}`, title: s.name, 'aria-label': s.name,
-            onclick: () => { this.act.editKit((k) => { k.shell = { color: s.color, finish: s.finish }; }); rerender(); },
+      if (item.kind === 'snare') {
+        // スネアの胴はスネアだけの設定。「ほかの太鼓と同じ色」のときだけキットの色に従う
+        const kind = item.snareShell ?? 'matched';
+        const own = item.shellColor ?? kit.shell;
+        section('胴（このスネアだけ）',
+          chips(SNARE_LABEL, ['steel', 'brass', 'wood', 'paint', 'matched'], kind, (k) => this.act.edit((it) => {
+            const d = it as DrumItem;
+            d.snareShell = k;
+            if (k === 'paint' && !d.shellColor) d.shellColor = { ...kit.shell };
           })),
-          h('label', { class: 'sw custom', title: '好きな色' },
-            h('input', {
-              type: 'color', value: kit.shell.color,
-              oninput: (e: Event) => this.act.editKit((k) => { k.shell = { color: (e.target as HTMLInputElement).value, finish: k.shell.finish === 'wood' || k.shell.finish === 'burst' ? 'gloss' : k.shell.finish }; }),
-              onchange: rerender,
-            }),
-          ),
-        ),
-      );
-      section('メーカー（キット共通）', chips(MAKER_LABEL, MAKERS, kit.maker ?? 'dw',
+          kind === 'paint' && swatches(own, (c) => this.act.edit((it) => { (it as DrumItem).shellColor = c; })),
+          kind === 'matched' && h('div', { class: 'sec-note' }, 'タム・フロアタム・バスドラムと同じ色です。色はそれらを選んで変えます'),
+        );
+      } else {
+        const follows = kit.items.some((i) => i.type === 'drum' && i.kind === 'snare' && (i.snareShell ?? 'matched') === 'matched');
+        section('胴の色（タム・フロアタム・バスドラム共通）',
+          swatches(kit.shell, (c) => this.act.editKit((k) => { k.shell = c; })),
+          h('div', { class: 'sec-note' }, follows
+            ? 'スネアは「ほかの太鼓と同じ色」にしているので、スネアも一緒に変わります'
+            : 'スネアは別の胴にしているので変わりません'),
+        );
+      }
+      body.append(h('div', { class: 'sec-group' }, 'キット全体の設定（すべての太鼓に効きます）'));
+      section('メーカー', chips(MAKER_LABEL, MAKERS, kit.maker ?? 'dw',
         (k) => this.act.editKit((kk) => { kk.maker = k; })),
         h('div', { class: 'sec-note' }, `手本: ${MAKER_SPECS[kit.maker ?? 'dw'].series}（ラグ・フープ・タムマウントなど）`));
-      section('金属パーツ（キット共通）', chips(HARDWARE_LABEL, ['chrome', 'black', 'gold', 'satin'], kit.hardware,
+      section('太鼓の金属パーツの色（ラグ・フープ）', chips(HARDWARE_LABEL, ['chrome', 'black', 'gold', 'satin'], kit.hardware,
         (k) => this.act.editKit((kk) => { kk.hardware = k; })));
     } else {
       if (item.kind !== 'hihat') {
