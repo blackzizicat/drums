@@ -278,10 +278,19 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       // 14" は Blender で作ったフープ（ボルト穴、スナッピー側はスネアゲート付き）
       const name = side === 1 ? 'hoop14_batter' : 'hoop14_snare';
       bag.add(partMaterial(name, kit.hardware), partGeometry(name), new THREE.Matrix4().makeTranslation(0, y0, 0));
-    } else if (spec.hoop === 'diecast') {
-      bag.add(metal, lathe(R, y0, side, DIECAST_HOOP));
     } else {
-      bag.add(metal, lathe(R, y0, side, steelHoop(spec.steelT(item.diameter))));
+      const prof = spec.hoop === 'diecast' ? DIECAST_HOOP : steelHoop(spec.steelT(item.diameter));
+      if (hasPart('hoop14_batter')) {
+        // 断面は Blender のフープと同じなので形はコードで回し、素材（周方向の磨き目のラフネス）を Blender のフープから借りる。
+        // 磨き目の細かさをそろえるため、UV の周方向を直径に比例して繰り返す（14" で 6 回 = Blender と同じ）
+        const g = lathe(R, y0, side, prof, 256);
+        const uv = g.attributes.uv as THREE.BufferAttribute;
+        const rep = (6 * R) / (7 * INCH);
+        for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * rep);
+        bag.add(partMaterial('hoop14_batter', kit.hardware), g);
+      } else {
+        bag.add(metal, lathe(R, y0, side, prof));
+      }
     }
   }
   if (port) {
