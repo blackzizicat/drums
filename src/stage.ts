@@ -36,27 +36,73 @@ const VignetteShader = {
     }`,
 };
 
-/** 撮影スタジオ風の環境（ソフトボックス）。金属やラッカーへの映り込みになる。 */
-function studioEnvironment(renderer: THREE.WebGLRenderer) {
+/** 縁がなだらかに暗くなる面光源の模様（ソフトボックスの拡散布）。映り込みの輪郭が自然になる。 */
+let softboxTex: THREE.Texture | null = null;
+function softbox() {
+  if (softboxTex) return softboxTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  if (g) {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, 128, 128);
+    // 中央は均一に明るく、縁の 15% ほどで落ちる
+    for (const [axis, len] of [[0, 128], [1, 128]] as const) {
+      const grad = axis === 0 ? g.createLinearGradient(0, 0, len, 0) : g.createLinearGradient(0, 0, 0, len);
+      grad.addColorStop(0, 'rgba(255,255,255,0)');
+      grad.addColorStop(0.15, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.85, 'rgba(255,255,255,1)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      g.globalCompositeOperation = axis === 0 ? 'source-over' : 'destination-in';
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 128, 128);
+    }
+  }
+  softboxTex = new THREE.CanvasTexture(c);
+  softboxTex.colorSpace = THREE.SRGBColorSpace;
+  return softboxTex;
+}
+
+/**
+ * 映り込み用の環境。撮影スタジオのように大きなソフトボックスを並べる。
+ * 実写の HDRI があれば背景に使い、その上にソフトボックスを足す（HDRI だけでは光源が小さく、
+ * ラッカーやクロームに映る光が点になって物足りない）。
+ * 車の撮影と同じく、縦長のストリップを左右前方と後方に置くと、円筒の胴に縦の光の帯が映る。
+ */
+function studioEnvironment(renderer: THREE.WebGLRenderer, hdr: THREE.Texture | null) {
   const env = new THREE.Scene();
-  env.add(new THREE.Mesh(new THREE.BoxGeometry(24, 12, 24), new THREE.MeshBasicMaterial({ color: '#30333a', side: THREE.BackSide })));
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), new THREE.MeshBasicMaterial({ color: '#7d766f' }));
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -1;
-  env.add(floor);
-  const box = (w: number, h: number, color: string, power: number, x: number, y: number, z: number) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide }));
-    m.position.set(x, y, z);
+  if (hdr) {
+    env.background = hdr;
+    env.backgroundIntensity = 0.8;
+  } else {
+    env.add(new THREE.Mesh(new THREE.BoxGeometry(24, 12, 24), new THREE.MeshBasicMaterial({ color: '#30333a', side: THREE.BackSide })));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), new THREE.MeshBasicMaterial({ color: '#7d766f' }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -1;
+    env.add(floor);
+  }
+  // azimuth: 真上から見た向き（0 = 客席側 +Z、正 = 客席から見て右 +X）。距離 9m に置き、キットの中心を向ける。
+  const box = (w: number, h: number, color: string, power: number, azimuthDeg: number, y: number) => {
+    const a = (azimuthDeg * Math.PI) / 180;
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), map: softbox(), side: THREE.DoubleSide }),
+    );
+    m.position.set(Math.sin(a) * 9, y, Math.cos(a) * 9);
     m.lookAt(0, 0.8, 0);
     env.add(m);
   };
-  box(9, 6, '#ffffff', 2.2, 0, 5.8, 0.5); // 天井の大きな面光源
-  box(1.6, 7, '#fff0dc', 6, 7, 2.6, 4); // キー側の縦ストリップ
-  box(1.6, 7, '#dbe8ff', 4, -7.5, 2.6, 2); // 反対側（やや青）
-  box(1.0, 5, '#ffffff', 5, 3, 2.2, 9); // 正面の細いストリップ
-  box(1.0, 5, '#ffffff', 3, -4.5, 2.2, 9);
-  box(8, 1.0, '#ffffff', 3, 0, 4, -9); // 奥のリムライト
-  box(1.2, 4, '#ffe2c4', 3.5, -6, 2, -6);
+  // 天井の大きなソフトボックス（シンバルの上面とヘッドに映る）
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(7, 5), new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffffff').multiplyScalar(2.6), map: softbox(), side: THREE.DoubleSide }));
+  top.position.set(0, 7, 0.6);
+  top.rotation.x = Math.PI / 2;
+  env.add(top);
+  box(2.2, 7.5, '#fff1de', 7, 42, 2.8); // キー側の縦ストリップ（客席右前）
+  box(2.2, 7.5, '#e4eeff', 5, -38, 2.8); // 反対側（客席左前、やや青）
+  box(9, 3.2, '#ffffff', 1.4, 0, 1.4); // 正面の弱い大きな面（正面向きの平らな金具が黒く沈まないように）
+  box(1.4, 6, '#ffffff', 4.5, 140, 2.6); // 後方のリムライト（輪郭を光らせる）
+  box(1.4, 6, '#ffe6cc', 4, -145, 2.6);
+  box(5, 1.2, '#ffffff', 3, 180, 4.2); // 奥の横長ストリップ（フープの上縁に映る）
   const pmrem = new THREE.PMREMGenerator(renderer);
   const tex = pmrem.fromScene(env, 0.015).texture;
   pmrem.dispose();
@@ -67,14 +113,6 @@ function studioEnvironment(renderer: THREE.WebGLRenderer) {
       (mesh.material as THREE.Material).dispose();
     }
   });
-  return tex;
-}
-
-/** 実写の HDRI を映り込み用の環境マップにする */
-function realEnvironment(renderer: THREE.WebGLRenderer, hdr: THREE.DataTexture) {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const tex = pmrem.fromEquirectangular(hdr).texture;
-  pmrem.dispose();
   return tex;
 }
 
@@ -142,7 +180,7 @@ export class Stage {
     // PCFSoftShadowMap は r186 で廃止。PCF + shadow.radius でぼかす
     r.shadowMap.type = THREE.PCFShadowMap;
 
-    this.scene.environment = REAL.env ? realEnvironment(r, REAL.env) : studioEnvironment(r);
+    this.scene.environment = studioEnvironment(r, REAL.env);
     this.scene.environmentRotation.y = REAL.envRotation;
     if (REAL.textures.rug) {
       applySet(this.rugMat, REAL.textures.rug, 2.7, 2.3);
@@ -157,8 +195,9 @@ export class Stage {
     // ノイズ除去を強めに（弱いと暗部に白い点が残る）
     gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 12, radiusExponent: 1, rings: 3, samples: 16 });
     this.composer.addPass(gtao);
-    // 金属やラッカーに映る光源のきらめきだけを、レンズのにじみとして足す（トーンマッピング前の明るさで判定）
-    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.15, 0.3, 2.4));
+    // 金属やラッカーに映る光源のきらめきだけを、レンズのにじみとして足す（トーンマッピング前の明るさで判定）。
+    // しきい値が低いとシンバルの縁などが光って見えるので、ソフトボックスの映り込み（明るさ 5〜7）より上だけにする。
+    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.08, 0.25, 8));
     this.composer.addPass(new ShaderPass(VignetteShader));
     this.composer.addPass(new OutputPass());
 
@@ -242,7 +281,9 @@ export class Stage {
     // 実写のラグは元の色を生かし、背景ごとの色味を半分だけ重ねる
     this.rugMat.color.set(b.rug);
     if (REAL.textures.rug) this.rugMat.color.lerp(new THREE.Color('#ffffff'), 0.5);
-    this.key.intensity = b.key;
+    // 太陽光のような点の光は、クロームに小さく白い点として飛んで映る。影を落とす役が主なので弱め、
+    // 映り込みはソフトボックスの環境に任せる。
+    this.key.intensity = b.key * 0.7;
     this.spots.visible = !!b.spots;
   }
 

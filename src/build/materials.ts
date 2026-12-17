@@ -86,7 +86,7 @@ function orangePeelTex() {
     const height = a.map((v, i) => v * 0.7 + b[i] * 0.3);
     normalFromHeight(c, w, h, height, 6);
   });
-  t.repeat.set(6, 2);
+  t.repeat.set(12, 4);
   return t;
 }
 
@@ -402,7 +402,7 @@ export function shellMaterial(color: string, finish: ShellFinish) {
     }
     if (finish !== 'satin') {
       m.clearcoatNormalMap = orangePeelTex();
-      m.clearcoatNormalScale.set(0.06, 0.06);
+      m.clearcoatNormalScale.set(0.018, 0.018); // 強いと映り込みがざらつく
     }
     return m;
   });
