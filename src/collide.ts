@@ -76,7 +76,7 @@ function collidersOf(item: KitItem, kit: Kit): Cyl[] {
     if (item.kind === 'hihat') {
       return [
         cylinder(v(item.x, item.height + 0.01, item.z), v(item.x, item.height - 2 * h - 0.02, item.z), R),
-        cylinder(v(item.x, 0.05, item.z), v(item.x, item.height + 0.12, item.z), 0.013),
+        cylinder(v(item.x, 0.1, item.z), v(item.x, item.height + 0.12, item.z), 0.013),
       ];
     }
     const body = root.clone().multiply(new THREE.Matrix4().makeTranslation(0, item.height, 0)).multiply(new THREE.Matrix4().makeRotationX(-item.tilt * RAD));

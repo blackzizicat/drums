@@ -49,7 +49,16 @@ BRACE_W, BRACE_T = 0.011, 0.0025  # 支えの帯板
 BRACE_SIDE = 0.0063  # 支えの下端の開き（下の輪の耳をはさむ）
 BRACE_AT = 0.50      # 支えが脚に付く位置（脚の上端 0 → 足先 1）
 # 三脚の種類: (脚の付け根の高さ, 床での脚先の半径)。kitView.ts / hardware.ts の値と同じ
-TRIPODS = {'cymbal': (0.34, 0.30), 'hihat': (0.30, 0.25), 'snare': (0.26, 0.27), 'throne': (0.27, 0.28)}
+TRIPODS = {'cymbal': (0.34, 0.30), 'hihat': (0.40, 0.26), 'snare': (0.26, 0.27), 'throne': (0.27, 0.28)}
+# 下の支えの輪の高さ（既定は max(0.05, 付け根 × 0.3)）。ハイハットは支柱の下にペダルの台座があるので、その上に置く
+BRACE_LOW = {'hihat': 0.19}
+
+
+def brace_low(hub_z, spread):
+    for k, (h, sp) in TRIPODS.items():
+        if k in BRACE_LOW and abs(h - hub_z) < 1e-6 and abs(sp - spread) < 1e-6:
+            return BRACE_LOW[k]
+    return max(0.05, hub_z * 0.3)
 
 
 def ellipsoid(name, center, radii, coll, seg=32):
@@ -92,7 +101,7 @@ def tripod_points(hub_z, spread, k):
     side = Vector((-math.sin(a), math.cos(a), 0))
     top = Vector((0, 0, hub_z - 0.002)) + out * HUB_PIN
     foot = out * spread + Vector((0, 0, 0.016))
-    lower = Vector((0, 0, max(0.05, hub_z * 0.3)))
+    lower = Vector((0, 0, brace_low(hub_z, spread)))
     return a, out, side, top, foot, lower
 
 
@@ -290,7 +299,7 @@ def assemble(P, coll):
     chrome = S.pbr('chrome', S.CHROME, metal=1, rough=0.12)
 
     hub_z, spread = TRIPODS['cymbal']
-    lower_z = max(0.05, hub_z * 0.3)
+    lower_z = brace_low(hub_z, spread)
     S.place(P['tripod_hub'], 'hub', Matrix.Translation((0, 0, hub_z)), coll)
     S.place(P['tripod_brace'], 'brace', Matrix.Translation((0, 0, lower_z)), coll)
     S.place(P['legs_cymbal'], 'legs', Matrix(), coll)
