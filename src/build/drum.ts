@@ -226,13 +226,14 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     : kitShell;
   const lining = metalShell ? shell : innerShellMaterial();
   // Blender で作った DW Collector's の部品（GLB）を使うスネア。ストレイナーの高さが要るので 5" 以上の深さに限る
-  const glb = isSnare && spec.lug === 'turret' && hasParts() && item.depth >= 5;
+  const turretLike = spec.lug === 'turret' || spec.lug === 'tube';
+  const glb = isSnare && turretLike && hasParts() && item.depth >= 5;
   const flip = new THREE.Matrix4().makeRotationX(Math.PI);
   // バスドラムのクローと角頭ボルトは Blender の部品（kit-parts.glb）。形はメーカー共通
   const kickGlb = isKick && hasPart('kick_claw') && hasPart('kick_bolt');
   // タレットラグのタム・フロアタム・浅いスネアも、スネアと同じ Blender のラグ・ボルト・ワッシャーを使う
   // （ロッドの軸が胴の表面から 13.5mm で同じ。バスドラムはロッドが外にあるので従来の形）
-  const lugGlb = glb || (!isKick && spec.lug === 'turret' && hasParts());
+  const lugGlb = glb || (!isKick && turretLike && hasParts());
 
   // ── シェル ──
   if (metalShell) {
@@ -324,12 +325,18 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   // ダイキャストフープはボルトを通す耳が厚いので、ワッシャーが少し上になる
   const washerD = !isKick && spec.hoop === 'diecast' ? 0.0118 : 0.0133;
   // Blender で作ったメーカーごとのラグ（lug-parts.glb）。読めたときは上の従来の形の代わりに使う
-  const LP = lugParts(style, isKick);
+  const LP = lugParts(style, isKick, isSnare);
   let lpAt = 0; // 片側用: フープ側の端、タレット: 中心、一体型: 台座の端の、ヘッド面からの距離
   let lpCenter = false; // タレットを各列の中央に 1 個だけ置く（浅い胴）
   let barLen = 0;
+  let tubeFrom = 0; // Canopus のスネア: 筒の端の、ヘッド面からの距離
   if (LP) {
-    if (LP.centered) {
+    if (LP.tube) {
+      lpCenter = true;
+      lpAt = D / 2;
+      tubeFrom = Math.max(0.02, Math.min(0.032, D / 2 - 0.012));
+      barLen = D - 2 * tubeFrom;
+    } else if (LP.centered) {
       const at = Math.min(lugAt, D / 2 - LP.top - 0.0015);
       lpCenter = isSnare ? D < 0.17 : at < 0.035;
       lpAt = lpCenter ? D / 2 : at;
@@ -411,7 +418,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         });
       }
       // ボルトの見えている部分: ワッシャーの下からラグの上端まで
-      const rodEnd = LP ? lpAt - LP.top + 0.003
+      const rodEnd = LP?.tube ? tubeFrom + 0.005
+        : LP ? lpAt - LP.top + 0.003
         : style === 'onePiece' ? longFrom + 0.002
         : style === 'bridge' ? footAt - 0.004
           : (centerLug ? D / 2 : lugAt) - (lugGlb ? SNARE_GLB.lugHeight : side1.h) / 2 + 0.002;
@@ -443,6 +451,9 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     }
     if (LP) {
       if (lpCenter) addLug(ringM(a, Rs, -D / 2));
+      if (LP.tube && barLen > 0) {
+        bag.add(partMaterial(LP.tube, kit.hardware), partGeometry(LP.tube).scale(1, barLen, 1), ringM(a, Rs, -D / 2));
+      }
       if (LP.bar && barLen > 0) {
         bag.add(partMaterial(LP.bar, kit.hardware), partGeometry(LP.bar).scale(1, barLen, 1), ringM(a, Rs, -D / 2));
       }

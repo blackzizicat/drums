@@ -17,9 +17,11 @@ export interface LugParts {
   centered: boolean;
   /** 一体型の台座。間の棒は bar を伸ばして置く */
   bar?: string;
+  /** Canopus のスネア: 中央の円柱を貫く 1 本の筒（長さ 1m の部品を伸ばして置く） */
+  tube?: string;
 }
 
-interface Meta { glb: string; len: number; lenKick: number; top: number; centered?: boolean; bar?: boolean }
+interface Meta { glb: string; len: number; lenKick: number; top: number; centered?: boolean; bar?: boolean; snareTube?: boolean }
 
 const META: Record<LugStyle, Meta> = {
   turret: { glb: 'turret', len: 0.029, lenKick: 0.029, top: 0.0145, centered: true },
@@ -27,13 +29,18 @@ const META: Record<LugStyle, Meta> = {
   bridge: { glb: 'bridge', len: 0.052, lenKick: 0.0634, top: 0 },
   onePiece: { glb: 'onepiece', len: 0.026, lenKick: 0.026, top: 0, bar: true },
   round: { glb: 'round', len: 0.030, lenKick: 0.038, top: 0 },
-  mini: { glb: 'mini', len: 0.0408, lenKick: 0.0488, top: 0 },
-  slim: { glb: 'slim', len: 0.0150, lenKick: 0.0150, top: 0.0007 },
+  mini: { glb: 'mini', len: 0.0466, lenKick: 0.0521, top: 0 },
+  slim: { glb: 'slim', len: 0.0480, lenKick: 0.0480, top: 0 },
+  tube: { glb: 'tube', len: 0.0265, lenKick: 0.0265, top: 0, snareTube: true },
 };
 
 /** そのメーカーのラグの部品。lug-parts.glb を読み込めなかったときは null（drum.ts はコードで作った形を使う） */
-export function lugParts(style: LugStyle, kick: boolean): LugParts | null {
+export function lugParts(style: LugStyle, kick: boolean, snare = false): LugParts | null {
   const m = META[style];
+  if (m.snareTube && snare) {
+    if (!hasPart('lug_tube_post') || !hasPart('lug_tube_bar')) return null;
+    return { name: 'lug_tube_post', gasket: hasPart('gasket_tube_post') ? 'gasket_tube_post' : undefined, len: 0, top: 0, centered: true, tube: 'lug_tube_bar' };
+  }
   const k = kick ? '_kick' : '';
   const name = `lug_${m.glb}${k}`;
   if (!hasPart(name)) return null;

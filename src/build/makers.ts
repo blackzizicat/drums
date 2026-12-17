@@ -6,13 +6,14 @@ import type { DrumKind, Kit, Maker } from '../model';
  * ラグの外形は各社の上位機種の写真（販売店の商品写真・公式サイト）と照合し、blender/lugs.py で作った（lug-parts.glb）。
  */
 export type LugStyle =
-  | 'turret' // DW Collector's・Canopus Neo-Vintage: 胴から突き出た円い糸巻き形。くびれをボルトが縦に貫く
+  | 'turret' // DW Collector's: 胴から突き出た円い糸巻き形。くびれをボルトが縦に貫く
   | 'compact' // TAMA Starclassic（MSL-SCT / MSL-SCB）: フープ側が高く、胴の中央へ 1/4 円で下がる。裾に段
   | 'onePiece' // YAMAHA Recording Custom: 上下の端が涙形にふくらみ、間を細い棒がつなぐ 1 本のラグ
   | 'bridge' // Pearl Masters（CL-100 / CL-250）: 片側ずつ、2 つの足で胴に乗る橋形。フープ側に真鍮のナット
   | 'round' // Gretsch USA Custom: 小さな卵形。フープ側が高く、なだらかに下がる
-  | 'slim' // SONOR SQ2: ゴムの円座に立つ細い柱と、ボルトを受ける小さな筒
-  | 'mini'; // Ludwig Classic Maple（Mini Classic）: 先細りの弾丸形の胴に 3 本の溝、広がった裾
+  | 'slim' // SONOR SQ2: ゴムの円座（APS）に立つ太い円柱を軸方向の角棒が貫き、フープ側に短い角の筒
+  | 'tube' // Canopus Neo-Vintage: 真鍮の円柱を縦の筒が貫く。スネアは 1 本の長い筒、タム・バスドラムは上下に分かれる
+  | 'mini'; // Ludwig Classic Maple（Mini Classic P2246D）: フープ側が広く高い台形で、先へ弧を描いて下がる。上面に溝
 
 export type HoopStyle = 'steel' | 'diecast';
 
@@ -71,7 +72,7 @@ export const MAKER_SPECS: Record<Maker, MakerSpec> = {
   // T.A.R. タムホルダー、APS（木と金属の間にゴム）
   sonor: { series: 'SQ2', lug: 'slim', hoop: 'diecast', steelT: STEEL_23, mount: 'shell', mountRubber: true, clawPad: 'rubber', badge: 'rect' },
   // Canopus Neo-Vintage NV60-M2（公式）: 1.6mm スチールフープ、DSS タムマウント標準
-  canopus: { series: 'Neo-Vintage', lug: 'turret', hoop: 'steel', steelT: () => 0.0016, mount: 'ring', mountRubber: true, clawPad: 'felt', badge: 'oval' },
+  canopus: { series: 'Neo-Vintage', lug: 'tube', hoop: 'steel', steelT: () => 0.0016, mount: 'ring', mountRubber: true, clawPad: 'felt', badge: 'oval' },
 };
 
 export function makerOf(kit: Kit): Maker {
