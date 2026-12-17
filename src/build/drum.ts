@@ -91,8 +91,8 @@ function clawTop() {
       const x = pos.getX(i), z = pos.getZ(i);
       const rho = Math.min(1, Math.hypot(x, z));
       const th = Math.atan2(z, x);
-      // 足元の形を角の丸い四角に（超楕円）、断面は上が平らで縁が丸い形に
-      pos.setXYZ(i, rho * sq(Math.cos(th), 5), Math.pow(Math.max(0, 1 - Math.pow(rho, 3)), 1 / 3), rho * sq(Math.sin(th), 5));
+      // 足元の形を角の丸い四角に（超楕円）、断面は丸い山にして、いろいろな向きの照明が映るようにする
+      pos.setXYZ(i, rho * sq(Math.cos(th), 5), Math.pow(Math.max(0, 1 - rho * rho), 0.5), rho * sq(Math.sin(th), 5));
     }
     g.scale(0.013, 0.0045, 0.023);
     g.computeVertexNormals();
