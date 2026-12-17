@@ -225,6 +225,9 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const flip = new THREE.Matrix4().makeRotationX(Math.PI);
   // バスドラムのクローと T ロッドは Blender の部品（kit-parts.glb）。形はメーカー共通
   const kickGlb = isKick && hasPart('kick_claw') && hasPart('kick_trod');
+  // タレットラグのタム・フロアタム・浅いスネアも、スネアと同じ Blender のラグ・ボルト・ワッシャーを使う
+  // （ロッドの軸が胴の表面から 13.5mm で同じ。バスドラムはロッドが外にあるので従来の形）
+  const lugGlb = glb || (!isKick && spec.lug === 'turret' && hasParts());
 
   // ── シェル ──
   if (metalShell) {
@@ -347,6 +350,16 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
           bag.add(partMaterial('bolt', kit.hardware), partGeometry('bolt'), seat.clone());
           bag.add(partMaterial('washer', kit.hardware), partGeometry('washer'), seat.clone());
         });
+      } else if (lugGlb) {
+        // 原点 = ワッシャーの座面（コードの形のワッシャーの下面と同じ高さ）
+        const seat = ringM(a, rodR, y(washerD + 0.0007)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
+        if (spec.hoop === 'diecast') {
+          bag.add(metal, rbox(0.012, 0.0062, 0.017, 0.0022), ringM(a, rodR - 0.0008, y(0.0154)));
+        }
+        bag.fine(() => {
+          bag.add(partMaterial('bolt', kit.hardware), partGeometry('bolt'), seat.clone());
+          bag.add(partMaterial('washer', kit.hardware), partGeometry('washer'), seat.clone());
+        });
       } else {
         if (spec.hoop === 'diecast') {
           // ダイキャストフープのボルトを通す耳
@@ -361,17 +374,21 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       // ボルトの見えている部分: ワッシャーの下からラグの上端まで
       const rodEnd = style === 'onePiece' ? longFrom + 0.002
         : style === 'bridge' ? footAt - 0.004
-          : (centerLug ? D / 2 : lugAt) - (glb ? SNARE_GLB.lugHeight : side1.h) / 2 + 0.002;
+          : (centerLug ? D / 2 : lugAt) - (lugGlb ? SNARE_GLB.lugHeight : side1.h) / 2 + 0.002;
       // Blender のクローはロッドが通る筒の中からロッドが出る（ヘッド面より外）
       const rodStart = glb ? SNARE_GLB.flangeTop : kickGlb ? -KICK_GLB.bossBottom - 0.002 : 0.014;
-      if (glb || (kickGlb && hasPart('thread_sample'))) {
+      if (lugGlb || (kickGlb && hasPart('thread_sample'))) {
         // ネジ山は焼き込んだ法線マップ（1 ピッチ = 1 枚）を長さ方向に繰り返して貼る
         const len = rodEnd - rodStart;
         bag.add(partMaterial('thread_sample', kit.hardware, len / SNARE_GLB.threadPitch), new THREE.CylinderGeometry(0.0025, 0.0025, len, 12, 1, true), ringM(a, rodR, y((rodStart + rodEnd) / 2)));
       } else if (rodEnd > rodStart) {
         bag.add(metal, new THREE.CylinderGeometry(0.0025, 0.0025, rodEnd - rodStart, 8), ringM(a, rodR, y((rodStart + rodEnd) / 2)));
       }
-      if (separate && !centerLug) {
+      if (separate && !centerLug && lugGlb) {
+        const at = ringM(a, Rs, y(lugAt)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
+        bag.add(partMaterial('lug', kit.hardware), partGeometry('lug'), at.clone());
+        bag.add(partMaterial('lug_gasket'), partGeometry('lug_gasket'), at.clone());
+      } else if (separate && !centerLug) {
         bag.add(metal, side1.geo.clone(), ringM(a, Rs, y(lugAt)));
         bag.add(rubber, lugGasket(side1.gasket), ringM(a, Rs - 0.0002, y(lugAt)));
       }
@@ -382,7 +399,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         bag.add(metal, new THREE.CylinderGeometry(0.0052, 0.0052, 0.012, 14), ringM(a, rodR, y(footAt - 0.002)));
       }
     }
-    if (centerLug && glb) {
+    if (centerLug && lugGlb) {
       bag.add(partMaterial('lug', kit.hardware), partGeometry('lug'), ringM(a, Rs, -D / 2));
       bag.add(partMaterial('lug_gasket'), partGeometry('lug_gasket'), ringM(a, Rs, -D / 2));
     } else if (centerLug) {
