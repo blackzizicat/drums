@@ -9,8 +9,8 @@ import { hardwareSpec } from './materials';
 
 // snare-parts.glb: スネアの部品（blender/snare_dw.py）、kit-parts.glb: バスドラムなどの金具（blender/kit_dw.py）、
 // stand-parts.glb: スタンドの金具と三脚の脚（blender/stand_dw.py）、pedal-parts.glb: キックとハイハットのペダル（blender/pedal_dw.py）、
-// lug-parts.glb: メーカーごとのラグ（blender/lugs.py）
-const URLS = ['snare-parts.glb', 'kit-parts.glb', 'stand-parts.glb', 'pedal-parts.glb', 'lug-parts.glb'].map((f) => `${import.meta.env.BASE_URL}models/${f}`);
+// lug-parts.glb: メーカーごとのラグ（blender/lugs.py）、holder-parts.glb: スネアスタンドのかご・タムホルダー・フロアタムの脚の部品（blender/holder_dw.py）
+const URLS = ['snare-parts.glb', 'kit-parts.glb', 'stand-parts.glb', 'pedal-parts.glb', 'lug-parts.glb', 'holder-parts.glb'].map((f) => `${import.meta.env.BASE_URL}models/${f}`);
 
 interface Part {
   geometry: THREE.BufferGeometry;
@@ -51,6 +51,21 @@ export async function loadParts() {
     }
   }));
 }
+
+/** かご・タムホルダー・脚の部品の寸法の決まりごと（blender/holder_dw.py と同じ値。Three.js の座標） */
+export const HOLDER_GLB = {
+  hubPivot: 0.026, // かごの中心から腕の軸まで
+  hubRing: [0, -0.03, 0.05] as const, // かごの中心からティルターの輪の中心まで（胴の座標: x, 胴の軸, z）
+  tilterX: 0.022, // 輪の中心からティルターの原点まで
+  tilterCollar: -0.066, // ティルターの原点から、パイプを受ける筒の下端まで
+  armL0: 0.1,
+  tipPin: [-0.004, -0.015] as const, // フープの外の下の角から腕の先の軸まで（外向き, 上向き）
+  thBaseTop: 0.088,
+  thHeadCollar: -0.066,
+  ftTipTop: 0.03,
+  ftBracketLeg: 0.033, // フロアタムのブラケット: 胴の表面から脚の軸まで
+  ftBracketHalf: 0.02,
+};
 
 /** バスドラムの部品の寸法の決まりごと（blender/kit_dw.py と同じ値。ロッドの軸から・ヘッド面から外へ） */
 export const KICK_GLB = {

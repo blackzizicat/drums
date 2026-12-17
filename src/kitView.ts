@@ -3,8 +3,10 @@ import { INCH, THRONE, type DrumItem, type Kit, type KitItem } from './model';
 import { buildCymbalBody, cymbalHeight } from './build/cymbal';
 import { FLOOR_LEG_PHASE, buildDrumBody } from './build/drum';
 import { tomArmAttach } from './build/makers';
-import { Bag, ball, cyl, disposeTree, rod, v } from './build/geo';
+import { Bag, ball, cyl, disposeTree, ringM, rod, v } from './build/geo';
+import { HOLDER_GLB } from './build/parts';
 import { boomStand, clampJoint, memoryLock, hihatBaseY, pedal, tripod } from './build/hardware';
+import { floorLeg, snareStand, tomHolder } from './build/holders';
 import { rubberMaterial, standMaterial } from './build/materials';
 
 const RAD = Math.PI / 180;
@@ -210,6 +212,11 @@ export class KitView {
     } else if (item.kind === 'snare') {
       const R = (item.diameter * INCH) / 2;
       const D = item.depth * INCH;
+      const rootRot = new THREE.Matrix4().extractRotation(node.root.matrixWorld);
+      if (snareStand(bag, this.kit, node.tilt.matrixWorld, rootRot, R, D, yaw)) {
+        bag.flush(node.stand);
+        return;
+      }
       const hub = bodyW(0, -D - 0.09, 0);
       const base = v(hub.x, 0, hub.z);
       const legHub = Math.max(0.1, Math.min(0.26, hub.y - 0.06));
@@ -247,6 +254,12 @@ export class KitView {
       if (kick) {
         // バスドラムのタムホルダーから生やす
         const kr = (kick.diameter * INCH) / 2;
+        const up = v(0, 1, 0).transformDirection(node.tilt.matrixWorld);
+        const out = attach.clone().sub(bodyW(0, at.y, 0)).setY(0).normalize();
+        if (tomHolder(bag, kick.x, kick.z, kr, kick.depth * INCH, kr + KICK_LIFT, attach, up, out)) {
+          bag.flush(node.stand);
+          return;
+        }
         const top = kr * 2 + KICK_LIFT - 0.004;
         const dx = attach.x - kick.x;
         const post = v(kick.x + Math.sign(dx) * Math.min(Math.abs(dx), 0.05), top, kick.z);
@@ -271,6 +284,8 @@ export class KitView {
         const a = FLOOR_LEG_PHASE + (k * Math.PI * 2) / 3;
         const p = bodyW(Math.cos(a) * (R + 0.03), -D * 0.45, -Math.sin(a) * (R + 0.03));
         const out = v(p.x - center.x, 0, p.z - center.z).normalize();
+        const bracket = node.tilt.matrixWorld.clone().multiply(ringM(a, R + 0.03 - HOLDER_GLB.ftBracketLeg, -D * 0.45));
+        if (floorLeg(bag, bracket, p, out)) continue;
         const knee = v(p.x, Math.min(0.16, p.y - 0.02), p.z);
         const foot = v(p.x + out.x * 0.075, 0.014, p.z + out.z * 0.075);
         bag.add(chrome, rod(v(p.x, p.y + 0.09, p.z), knee, 0.0055));

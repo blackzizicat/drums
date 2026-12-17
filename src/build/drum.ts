@@ -626,7 +626,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       bracket();
     }
   }
-  if (item.kind === 'floor') {
+  if (item.kind === 'floor' && !hasPart('ft_bracket_chrome')) {
+    // 脚のブラケットは holder-parts.glb があればスタンドの側（src/build/holders.ts）で作る
     for (let k = 0; k < 3; k++) {
       const a = FLOOR_LEG_PHASE + (k * Math.PI * 2) / 3;
       bag.add(metal, lugBody(1.9, 1), ringM(a, Rs, -D * 0.45));
