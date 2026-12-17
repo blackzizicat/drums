@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { INCH, type DrumItem, type DrumKind, type Kit } from '../model';
 import { Bag, ringM } from './geo';
+import { makerSpec, tomArmAttach, type LugStyle } from './makers';
 import {
   badgeMaterial, dotMaterial, feltMaterial, hardwareMaterial, headMaterial, innerShellMaterial, rubberMaterial,
   shellMaterial, snareMetalMaterial, snareWireMaterial,
 } from './materials';
 
-export function lugCount(kind: DrumKind, diameter: number) {
+export function lugCount(kind: DrumKind, diameter: number, kit?: Kit) {
+  const own = kit ? makerSpec(kit).lugs?.(kind, diameter) : undefined;
+  if (own) return own;
   if (kind === 'snare') return diameter >= 14 ? 10 : 8;
   if (kind === 'kick') return diameter >= 22 ? 10 : 8;
   // DW の交換用フープ（True Hoop）の穴数: 8"・10"・12" は 6、16" は 8、13" は 6 と 8 の両方がある。
@@ -48,6 +51,10 @@ function steelHoop(t: number) {
     [0.0145, -0.0185 + t], [0.0145, -0.0185], [0.004, -0.0185], [0.004, 0.006],
   ], Math.min(0.0011, t * 0.45));
 }
+/** ダイキャストフープの断面。厚い一枚の壁で、上端が外へ丸く張り出す（Gretsch は 4mm と公表）。 */
+const DIECAST_HOOP = bevel([
+  [0.004, 0.0068], [0.0118, 0.0068], [0.0118, 0.003], [0.0082, 0.0008], [0.0082, -0.0185], [0.004, -0.0185], [0.004, 0.0068],
+], 0.0013);
 const WOOD_HOOP = bevel([[0.004, 0.012], [0.016, 0.012], [0.016, -0.026], [0.004, -0.026], [0.004, 0.012]], 0.003);
 // ヘッドの縁: ベアリングエッジで折れてフープの内側へ落ちるカラー
 const HEAD_COLLAR: [number, number][] = [
@@ -82,6 +89,65 @@ function lugBody(radialScale = 1, lengthScale = 1) {
     lugTemplate.translate(0.0036, 0, 0);
   }
   return lugTemplate.clone().scale(radialScale, lengthScale, 1);
+}
+
+/** 上下を 1 本でつなぐ長いラグ（長さ len）。長さごとに作って使い回す。 */
+const longLugCache = new Map<number, THREE.BufferGeometry>();
+function longLug(len: number) {
+  const key = Math.round(len * 1000);
+  let g = longLugCache.get(key);
+  if (!g) {
+    g = new THREE.ExtrudeGeometry(stadium(0.0145, key / 1000), {
+      depth: 0.0085, bevelEnabled: true, bevelSize: 0.0028, bevelThickness: 0.0034, bevelSegments: 3, curveSegments: 10,
+    });
+    g.rotateY(Math.PI / 2);
+    g.translate(0.0034, 0, 0);
+    longLugCache.set(key, g);
+  }
+  return g.clone();
+}
+
+/** 片側用ラグの形と高さ。原点=シェル表面、+X=外向き。 */
+function sideLug(style: LugStyle, kick: boolean): { geo: THREE.BufferGeometry; h: number; gasket: number } {
+  const k = kick ? 1.45 : 1;
+  switch (style) {
+    case 'compact': {
+      const g = rbox(0.0125 * k, 0.04, 0.0165, 0.0038);
+      g.translate((0.0125 * k) / 2, 0, 0);
+      return { geo: g, h: 0.04, gasket: 0.88 };
+    }
+    case 'round': {
+      const g = new THREE.CapsuleGeometry(0.0078, 0.02, 6, 16);
+      g.scale(0.95 * k, 1, 1);
+      g.translate(0.0022 * k, 0, 0);
+      return { geo: g, h: 0.0356, gasket: 0.78 };
+    }
+    case 'mini':
+      return { geo: lugBody(0.92 * k, 0.74), h: 0.036, gasket: 0.78 };
+    case 'slim': {
+      const g = lugBody(0.9 * k, 0.86);
+      g.scale(1, 1, 0.82);
+      return { geo: g, h: 0.041, gasket: 0.86 };
+    }
+    default:
+      return { geo: lugBody(kick ? 1.55 : 1), h: 0.048, gasket: 1 };
+  }
+}
+
+/** 2 点 p→q を結ぶ丸棒 */
+function segment(p: THREE.Vector3, q: THREE.Vector3, r: number, seg = 10) {
+  const len = p.distanceTo(q);
+  const g = new THREE.CylinderGeometry(r, r, len, seg);
+  g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(
+    new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.clone().sub(p).normalize()),
+  ));
+  g.translate((p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2);
+  return g;
+}
+
+/** 胴の座標で、角度 a・半径 r・高さ y の点 */
+function ringP(a: number, r: number, y: number) {
+  return new THREE.Vector3(r * Math.cos(a), y, -r * Math.sin(a));
 }
 
 /** ラグの下に敷く黒いガスケット */
@@ -120,6 +186,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const snareShell = isSnare ? item.snareShell ?? 'matched' : null;
   const metalShell = snareShell === 'brass' || snareShell === 'steel';
   const bag = new Bag();
+  const spec = makerSpec(kit);
   const metal = hardwareMaterial(kit.hardware);
   const rubber = rubberMaterial();
   const felt = feltMaterial();
@@ -169,10 +236,13 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       bag.add(dotMaterial(), dot);
     }
     if (isKick) {
-      // DW Collector's は胴と同じ仕上げの木製フープ（"matching wood bass drum hoops"）
+      // 胴と同じ仕上げの木製フープ。DW（"matching wood bass drum hoops"）・YAMAHA（"Wood hoop"）は公式に記載。
+      // 他社は記載を確かめられていないが、上位機種は木製が多いので同じにしている。
       bag.add(kitShell, lathe(R, y0, side, WOOD_HOOP));
+    } else if (spec.hoop === 'diecast') {
+      bag.add(metal, lathe(R, y0, side, DIECAST_HOOP));
     } else {
-      bag.add(metal, lathe(R, y0, side, steelHoop(item.diameter <= 10 ? 0.0016 : 0.0023)));
+      bag.add(metal, lathe(R, y0, side, steelHoop(spec.steelT(item.diameter))));
     }
   }
   if (port) {
@@ -184,29 +254,37 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   }
 
   // ── ラグ・テンションボルト ──
-  // DW Collector's のタム・フロアタム・8" 深のスネアは、上下別々のタレットラグ（片側用）。
-  // ラグのネジ穴の間隔は 1-3/8"（約 35mm）、タムのテンションボルトは M5 × 1.65"（約 42mm）。
-  // ボルトの長さから、ラグの中心はヘッド面から約 6cm になる。浅い胴では上下のラグが重なるので、
+  // 片側用ラグ: 中心はヘッド面から約 6cm（DW のタム用ボルト M5 × 1.65" から）。浅い胴では上下のラグが重なるので、
   // 中央に 1 個のラグを置き、上下から長いボルトをねじ込む（浅いスネアと同じ形）。
-  const n = lugCount(item.kind, item.diameter);
+  // 一体型（YAMAHA）は上下を 1 本のラグでつなぐ。橋形（Pearl）は両端近くの小さな足で胴に留まる。
+  const n = lugCount(item.kind, item.diameter, kit);
   const rodR = isKick ? R + 0.021 : R + 0.0105;
-  const LUG_H = 0.048; // ラグ本体の高さ
+  const style = spec.lug;
   const lugAt = isKick ? 0.088 : 0.06; // 片側用ラグの中心の、ヘッド面からの距離
-  const centerLug = !isKick && D < 2 * lugAt + 0.006 + 0.0005;
-  // ラグの並びの位相。タムはタムマウント（ローカル +Z = 角度 -π/2）の両脇にラグが来るようにする。
-  const phase = item.kind === 'tom' && Number.isInteger(0.75 * n - 0.5) ? 0 : 0.5;
+  const side1 = sideLug(style, isKick);
+  const separate = style !== 'onePiece' && style !== 'bridge';
+  const centerLug = separate && !isKick && D < 2 * lugAt + 0.0065;
+  const longFrom = isKick ? 0.06 : 0.032; // 一体型・橋形のラグの端の、ヘッド面からの距離
+  const longLen = Math.max(0.03, D - 2 * longFrom);
+  const footAt = Math.min(longFrom + 0.012, D / 2 - 0.008);
+  // ダイキャストフープはボルトを通す耳が厚いので、ワッシャーが少し上になる
+  const washerD = !isKick && spec.hoop === 'diecast' ? 0.0118 : 0.0133;
+  // ラグの並びの位相。タムはタムマウント（ローカル +Z = 角度 -π/2、円周の 3/4）がラグとラグの真ん中に来るようにする。
+  const frac = (x: number) => x - Math.floor(x);
+  const phase = item.kind === 'tom' ? frac(0.75 * n - 0.5) : 0.5;
+  const kickOff = isKick ? Math.PI / 2 : 0;
   for (let i = 0; i < n; i++) {
     // バスドラムは真下（床側）と真上にラグが来ないようにずらす
-    const a = ((i + phase) / n) * Math.PI * 2 + (isKick ? Math.PI / 2 : 0);
-    for (const side of [1, -1] as const) {
-      const y = (d: number) => (side === 1 ? -d : -D + d); // ヘッド面からの距離 → y
+    const a = ((i + phase) / n) * Math.PI * 2 + kickOff;
+    for (const sd of [1, -1] as const) {
+      const y = (d: number) => (sd === 1 ? -d : -D + d); // ヘッド面からの距離 → y
       if (isKick) {
-        // フープに掛かるダイキャストのクロー。DW の部品は長さ 2-1/4"・幅 2"、裏にフェルト
+        // フープに掛かるダイキャストのクロー。DW の部品は長さ 2-1/4"・幅 2"。当てはフェルトかゴム
         bag.add(metal, rbox(0.026, 0.006, 0.051, 0.0025), ringM(a, R + 0.0125, y(-0.015)));
         bag.add(metal, rbox(0.006, 0.012, 0.04, 0.002), ringM(a, R + 0.0035, y(-0.007)));
         bag.add(metal, rbox(0.009, 0.05, 0.02), ringM(a, R + 0.021, y(0.0105)));
         bag.fine(() => {
-          bag.add(felt, rbox(0.0262, 0.0016, 0.05, 0.0006), ringM(a, R + 0.0125, y(-0.0118))); // フェルトの当て
+          bag.add(spec.clawPad === 'felt' ? felt : rubber, rbox(0.0262, 0.0016, 0.05, 0.0006), ringM(a, R + 0.0125, y(-0.0118)));
           // T 字のテンションロッド（手で回す取っ手）
           bag.add(metal, new THREE.CylinderGeometry(0.0036, 0.0036, 0.009, 4), ringM(a, rodR, y(-0.0225)));
           bag.add(metal, new THREE.CylinderGeometry(0.0032, 0.0032, 0.012, 10), ringM(a, rodR, y(-0.033)));
@@ -216,41 +294,82 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
           for (const e of [1, -1]) bag.add(metal, new THREE.SphereGeometry(0.0046, 12, 8).translate(0, 0, e * 0.025), ringM(a, rodR, y(-0.04)));
         });
       } else {
+        if (spec.hoop === 'diecast') {
+          // ダイキャストフープのボルトを通す耳
+          bag.add(metal, rbox(0.012, 0.0062, 0.017, 0.0022), ringM(a, rodR - 0.0008, y(0.0154)));
+        }
         // ワッシャー + 四角頭のテンションボルト
         bag.fine(() => {
-          bag.add(metal, new THREE.CylinderGeometry(0.0058, 0.0058, 0.0014, 14), ringM(a, rodR, y(0.0133)));
-          bag.add(metal, new THREE.CylinderGeometry(0.0036, 0.0036, 0.008, 4), ringM(a, rodR, y(0.0086)));
+          bag.add(metal, new THREE.CylinderGeometry(0.0058, 0.0058, 0.0014, 14), ringM(a, rodR, y(washerD)));
+          bag.add(metal, new THREE.CylinderGeometry(0.0036, 0.0036, 0.008, 4), ringM(a, rodR, y(washerD - 0.0047)));
         });
       }
       // ボルトの見えている部分: ワッシャーの下からラグの上端まで
-      const at = centerLug ? D / 2 : lugAt;
-      const rodEnd = at - LUG_H / 2 + 0.002;
-      const rodStart = isKick ? 0.014 : 0.014;
-      bag.add(metal, new THREE.CylinderGeometry(0.0025, 0.0025, rodEnd - rodStart, 8), ringM(a, rodR, y((rodStart + rodEnd) / 2)));
-      if (!centerLug) {
-        bag.add(metal, lugBody(isKick ? 1.55 : 1), ringM(a, Rs, y(lugAt)));
-        bag.add(rubber, lugGasket(), ringM(a, Rs - 0.0002, y(lugAt)));
+      const rodEnd = style === 'onePiece' ? longFrom + 0.002
+        : style === 'bridge' ? footAt - 0.004
+          : (centerLug ? D / 2 : lugAt) - side1.h / 2 + 0.002;
+      const rodStart = 0.014;
+      if (rodEnd > rodStart) {
+        bag.add(metal, new THREE.CylinderGeometry(0.0025, 0.0025, rodEnd - rodStart, 8), ringM(a, rodR, y((rodStart + rodEnd) / 2)));
+      }
+      if (separate && !centerLug) {
+        bag.add(metal, side1.geo.clone(), ringM(a, Rs, y(lugAt)));
+        bag.add(rubber, lugGasket(side1.gasket), ringM(a, Rs - 0.0002, y(lugAt)));
+      }
+      if (style === 'bridge') {
+        // 橋の足（胴との接点）と、ボルトを受ける端のナット
+        bag.add(metal, rbox(0.0105, 0.012, 0.013, 0.0035), ringM(a, Rs + 0.0052, y(footAt)));
+        bag.add(rubber, rbox(0.0012, 0.0135, 0.0145, 0.0005), ringM(a, Rs + 0.0001, y(footAt)));
+        bag.add(metal, new THREE.CylinderGeometry(0.0052, 0.0052, 0.012, 14), ringM(a, rodR, y(footAt - 0.002)));
       }
     }
     if (centerLug) {
-      bag.add(metal, lugBody(1), ringM(a, Rs, -D / 2));
-      bag.add(rubber, lugGasket(), ringM(a, Rs - 0.0002, -D / 2));
+      bag.add(metal, side1.geo.clone(), ringM(a, Rs, -D / 2));
+      bag.add(rubber, lugGasket(side1.gasket), ringM(a, Rs - 0.0002, -D / 2));
+    }
+    if (style === 'onePiece') {
+      bag.add(metal, longLug(isKick ? longLen : longLen), ringM(a, Rs, -D / 2));
+      bag.add(rubber, lugGasket((longLen + 0.009) / 0.051), ringM(a, Rs - 0.0002, -D / 2));
+    }
+    if (style === 'bridge') {
+      // 足と足の間を渡る棒（胴から浮いている）
+      const span = D - 2 * footAt + 0.004;
+      bag.add(metal, new THREE.CylinderGeometry(0.0042, 0.0042, span, 12), ringM(a, rodR, -D / 2));
     }
   }
 
   // ── バッジ（中央がエアベント） ──
-  // ラグとラグの間（タムはマウントの真下を避ける）
-  const between = ((1.5 - phase + (phase === 0 ? 1 : 0)) / n) * Math.PI * 2;
+  // ラグとラグの間。タムはマウントの一つ隣、バスドラムは上面の一つ隣の隙間。
+  const badgeFrac = item.kind === 'tom' ? 0.75 - 1 / n : isKick ? 0.75 - 1 / n : 1 - 1 / n;
+  const badgeA = badgeFrac * Math.PI * 2;
   const badgeY = -D / 2;
-  const badge = new THREE.CylinderGeometry(0.015, 0.015, 0.0018, 32);
-  badge.rotateZ(Math.PI / 2);
-  badge.scale(1, 1, 1.3);
-  bag.add(badgeMaterial(), badge, ringM(-between, Rs + 0.0006, badgeY));
+  let badge: THREE.BufferGeometry;
+  if (spec.badge === 'rect') {
+    badge = rbox(0.0018, 0.026, 0.04, 0.0008);
+  } else if (spec.badge === 'keystone') {
+    const ks = new THREE.Shape();
+    ks.moveTo(-0.019, 0.017);
+    ks.lineTo(-0.008, 0.021);
+    ks.lineTo(0.008, 0.021);
+    ks.lineTo(0.019, 0.017);
+    ks.lineTo(0.013, -0.02);
+    ks.lineTo(-0.013, -0.02);
+    ks.closePath();
+    badge = new THREE.ExtrudeGeometry(ks, { depth: 0.0012, bevelEnabled: true, bevelSize: 0.0006, bevelThickness: 0.0004, bevelSegments: 1 });
+    badge.rotateY(Math.PI / 2);
+    badge.translate(-0.0006, 0, 0);
+  } else {
+    badge = new THREE.CylinderGeometry(0.015, 0.015, 0.0018, 32);
+    badge.rotateZ(Math.PI / 2);
+    if (spec.badge === 'oval') badge.scale(1, 1, 1.3);
+    else badge.scale(1, 1.1, 1.1);
+  }
+  bag.add(badgeMaterial(), badge, ringM(badgeA, Rs + 0.0006, badgeY));
   bag.fine(() => {
     const grommet = new THREE.TorusGeometry(0.0042, 0.0014, 8, 20);
     grommet.rotateY(Math.PI / 2);
-    bag.add(metal, grommet, ringM(-between, Rs + 0.0018, badgeY));
-    bag.add(rubber, new THREE.CylinderGeometry(0.0034, 0.0034, 0.0006, 16).rotateZ(Math.PI / 2), ringM(-between, Rs + 0.0017, badgeY));
+    bag.add(metal, grommet, ringM(badgeA, Rs + 0.0018, badgeY));
+    bag.add(rubber, new THREE.CylinderGeometry(0.0034, 0.0034, 0.0006, 16).rotateZ(Math.PI / 2), ringM(badgeA, Rs + 0.0017, badgeY));
   });
 
   if (isSnare) {
@@ -283,31 +402,66 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     }
   }
   if (item.kind === 'tom') {
-    // DW STM（サスペンション・タムマウント）: 胴に穴を開けず、打面側のテンションボルトの受けに留める帯。
-    // その中央にタムアームを差す TB12 ブラケットが付く。帯の正確な形は資料で確かめられていない。
     const c = -Math.PI / 2; // 奏者と反対側 = ローカル +Z
     const span = (Math.PI * 2) / n;
-    const bandY = -0.028, bandR = rodR + 0.0065;
-    // 両脇のラグのボルトに留める。CylinderGeometry の角度 0 は +Z なので、開始角は c + π/2 - span/2
-    const t0 = c + Math.PI / 2 - span / 2;
-    const band = new THREE.CylinderGeometry(bandR, bandR, 0.011, 32, 1, true, t0, span);
-    band.translate(0, bandY, 0);
-    bag.add(metal, band);
-    const back = new THREE.CylinderGeometry(bandR - 0.003, bandR - 0.003, 0.011, 32, 1, true, t0, span);
-    back.translate(0, bandY, 0);
-    bag.add(metal, back);
-    for (const e of [-1, 1]) {
-      // 帯の端: ボルトを通す耳
-      bag.add(metal, rbox(0.014, 0.011, 0.013, 0.002), ringM(c + e * span / 2, rodR + 0.003, bandY));
+    const at = tomArmAttach(kit, R);
+    // タムアームを差すブラケット（メモリーロック付き）と、アームが入る口
+    const bracket = () => {
+      bag.add(metal, rbox(0.026, 0.04, 0.03, 0.004), ringM(c, at.z - 0.013, at.y + 0.022));
+      bag.add(metal, new THREE.CylinderGeometry(0.0125, 0.0125, 0.006, 20), ringM(c, at.z, at.y));
+      bag.fine(() => {
+        const wing = new THREE.CylinderGeometry(0.0032, 0.0032, 0.03, 8);
+        wing.rotateX(Math.PI / 2);
+        bag.add(metal, wing, ringM(c, at.z - 0.011, at.y + 0.034));
+      });
+    };
+    if (spec.mount === 'band') {
+      // DW STM（サスペンション・タムマウント）: 胴に穴を開けず、打面側のテンションボルトの受けに留める帯。
+      // その中央にタムアームを差す TB12 ブラケットが付く。帯の正確な形は資料で確かめられていない。
+      const bandY = -0.028, bandR = rodR + 0.0065;
+      // CylinderGeometry の角度 0 は +Z なので、開始角は c + π/2 - span/2
+      const t0 = c + Math.PI / 2 - span / 2;
+      for (const r of [bandR, bandR - 0.003]) {
+        const band = new THREE.CylinderGeometry(r, r, 0.011, 32, 1, true, t0, span);
+        band.translate(0, bandY, 0);
+        bag.add(metal, band);
+      }
+      for (const e of [-1, 1]) bag.add(metal, rbox(0.014, 0.011, 0.013, 0.002), ringM(c + e * span / 2, rodR + 0.003, bandY));
+      bracket();
+    } else if (spec.mount === 'ring') {
+      // 吊り下げ式（Pearl R2 Air・Gretsch GTS・Canopus DSS）: フープのすぐ下で、両脇のテンションボルトに
+      // 留めた平たい腕から、ブラケットを吊る。腕の正確な形は資料で確かめられていない。
+      const armY = -0.025;
+      for (const e of [-1, 1]) {
+        const ear = c + e * span / 2;
+        bag.add(metal, rbox(0.013, 0.008, 0.014, 0.002), ringM(ear, rodR + 0.002, armY));
+        if (spec.mountRubber) bag.add(rubber, new THREE.CylinderGeometry(0.0062, 0.0062, 0.005, 14), ringM(ear, rodR + 0.002, armY + 0.0065));
+        const p = ringP(ear, rodR + 0.008, armY);
+        const q = ringP(c + e * 0.012, at.z - 0.018, at.y + 0.034);
+        bag.add(metal, segment(p, q, 0.0042, 12));
+      }
+      bracket();
+    } else if (spec.mount === 'shell') {
+      // 胴に直接付けるブラケット（YAMAHA Y.E.S.S.・SONOR T.A.R.・Ludwig Atlas）。
+      // 接点を小さくする台座の上にブラケットが載る。台座の正確な形は資料で確かめられていない。
+      const baseY = at.y + 0.022;
+      bag.add(metal, rbox(0.006, 0.034, 0.024, 0.0025), ringM(c, Rs + 0.003, baseY));
+      if (spec.mountRubber) bag.add(rubber, rbox(0.0016, 0.037, 0.027, 0.0006), ringM(c, Rs + 0.0002, baseY));
+      bag.add(metal, rbox(0.012, 0.014, 0.014, 0.003), ringM(c, Rs + 0.011, baseY));
+      bracket();
+    } else {
+      // フープに取り付けるマウント（TAMA Star-Cast）: 打面フープの耳 2 か所から、腕でブラケットを支える。
+      // 腕の正確な形は資料で確かめられていない。
+      for (const e of [-1, 1]) {
+        const ear = c + e * span / 2;
+        bag.add(metal, rbox(0.014, 0.012, 0.016, 0.003), ringM(ear, rodR + 0.006, -0.012));
+        if (spec.mountRubber) bag.add(rubber, rbox(0.0015, 0.013, 0.017, 0.0005), ringM(ear, rodR - 0.0012, -0.012));
+        const p = ringP(ear, rodR + 0.012, -0.014);
+        const q = ringP(c + e * 0.012, at.z - 0.018, at.y + 0.034);
+        bag.add(metal, segment(p, q, 0.0045, 12));
+      }
+      bracket();
     }
-    // TB12 ブラケット（メモリーロック付き）
-    bag.add(metal, rbox(0.026, 0.04, 0.03, 0.004), ringM(c, bandR + 0.013, bandY - 0.008));
-    bag.add(metal, new THREE.CylinderGeometry(0.0125, 0.0125, 0.006, 20), ringM(c, bandR + 0.026, bandY - 0.03));
-    bag.fine(() => {
-      const wing = new THREE.CylinderGeometry(0.0032, 0.0032, 0.03, 8);
-      wing.rotateX(Math.PI / 2);
-      bag.add(metal, wing, ringM(c, bandR + 0.028, bandY + 0.004));
-    });
   }
   if (item.kind === 'floor') {
     for (let k = 0; k < 3; k++) {

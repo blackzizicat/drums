@@ -1,9 +1,10 @@
 import {
-  CYMBAL_SIZES, DRUM_SIZES, FINISH_LABEL, HARDWARE_LABEL, HEAD_LABEL, KIND_LABEL, SHELL_SWATCHES, SNARE_LABEL,
+  CYMBAL_SIZES, DRUM_SIZES, FINISH_LABEL, HARDWARE_LABEL, HEAD_LABEL, KIND_LABEL, MAKERS, MAKER_LABEL, SHELL_SWATCHES, SNARE_LABEL,
   clamp, faceThrone, itemTitle, placementLimits,
   type CymbalItem, type CymbalKind, type DrumItem, type ItemKind, type Kit, type KitItem,
 } from './model';
 import type { CameraPreset } from './stage';
+import { MAKER_SPECS } from './build/makers';
 
 export interface UIActions {
   camera(p: CameraPreset): void;
@@ -217,6 +218,9 @@ export class UI {
           ),
         ),
       );
+      section('メーカー（キット共通）', chips(MAKER_LABEL, MAKERS, kit.maker ?? 'dw',
+        (k) => this.act.editKit((kk) => { kk.maker = k; })),
+        h('div', { class: 'sec-note' }, `手本: ${MAKER_SPECS[kit.maker ?? 'dw'].series}（ラグ・フープ・タムマウントなど）`));
       section('金属パーツ（キット共通）', chips(HARDWARE_LABEL, ['chrome', 'black', 'gold', 'satin'], kit.hardware,
         (k) => this.act.editKit((kk) => { kk.hardware = k; })));
     } else {

@@ -10,6 +10,7 @@ export type SnareShell = 'brass' | 'steel' | 'wood' | 'matched';
 export type CymbalFinish = 'standard' | 'dry' | 'brilliant';
 export type ShellFinish = 'gloss' | 'satin' | 'wood' | 'sparkle' | 'pearl' | 'burst';
 export type HardwareFinish = 'chrome' | 'black' | 'gold' | 'satin';
+export type Maker = 'dw' | 'tama' | 'yamaha' | 'pearl' | 'gretsch' | 'ludwig' | 'sonor' | 'canopus';
 
 interface Placement {
   id: string;
@@ -42,6 +43,8 @@ export interface Kit {
   version: 1;
   shell: { color: string; finish: ShellFinish };
   hardware: HardwareFinish;
+  /** ラグなど金属パーツの形を決めるメーカー（古い保存データには無いので DW とみなす） */
+  maker?: Maker;
   background: string;
   items: KitItem[];
 }
@@ -86,6 +89,18 @@ export const HARDWARE_LABEL: Record<HardwareFinish, string> = {
   black: 'ブラック',
   gold: 'ゴールド',
   satin: 'サテン',
+};
+
+export const MAKERS: Maker[] = ['dw', 'tama', 'yamaha', 'pearl', 'gretsch', 'ludwig', 'sonor', 'canopus'];
+export const MAKER_LABEL: Record<Maker, string> = {
+  dw: 'DW',
+  tama: 'TAMA',
+  yamaha: 'YAMAHA',
+  pearl: 'Pearl',
+  gretsch: 'Gretsch',
+  ludwig: 'Ludwig',
+  sonor: 'SONOR',
+  canopus: 'Canopus',
 };
 
 export const SHELL_SWATCHES: { name: string; color: string; finish: ShellFinish }[] = [
@@ -189,6 +204,7 @@ export function presetKit(): Kit {
     version: 1,
     shell: { color: '#7d0f14', finish: 'gloss' },
     hardware: 'chrome',
+    maker: 'dw',
     background: 'studio',
     items: [
       drum('kick', 22, 16, 0, 0.16, 0, 0, { head: 'coated' }),

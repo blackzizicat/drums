@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { INCH, THRONE, type DrumItem, type Kit, type KitItem } from './model';
 import { buildCymbalBody, cymbalHeight } from './build/cymbal';
 import { FLOOR_LEG_PHASE, buildDrumBody } from './build/drum';
+import { tomArmAttach } from './build/makers';
 import { Bag, ball, cyl, disposeTree, rod, v } from './build/geo';
 import { boomStand, clampJoint, memoryLock, pedal, tripod } from './build/hardware';
 import { rubberMaterial, standMaterial } from './build/materials';
@@ -238,8 +239,9 @@ export class KitView {
     } else if (item.kind === 'tom') {
       const R = (item.diameter * INCH) / 2;
       const D = item.depth * INCH;
-      // DW STM の TB12 ブラケットの下側（打面近く）にアームが入る
-      const attach = bodyW(0, -0.058, R + 0.043);
+      // タムマウントのブラケットの口にアームが入る（位置はメーカーごと）
+      const at = tomArmAttach(this.kit, R);
+      const attach = bodyW(0, at.y, at.z);
       const kick = kickMountFor(this.kit, item);
       if (kick) {
         // バスドラムのタムホルダーから生やす
