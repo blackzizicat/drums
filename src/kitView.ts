@@ -4,7 +4,7 @@ import { buildCymbalBody, cymbalHeight } from './build/cymbal';
 import { FLOOR_LEG_PHASE, buildDrumBody } from './build/drum';
 import { tomArmAttach } from './build/makers';
 import { Bag, ball, cyl, disposeTree, rod, v } from './build/geo';
-import { HIHAT_BASE_Y, boomStand, clampJoint, memoryLock, pedal, tripod } from './build/hardware';
+import { boomStand, clampJoint, memoryLock, hihatBaseY, pedal, tripod } from './build/hardware';
 import { rubberMaterial, standMaterial } from './build/materials';
 
 const RAD = Math.PI / 180;
@@ -180,7 +180,7 @@ export class KitView {
         tripod(bag, base, 0.4, 0.26, Math.PI / 2 - yaw);
         // 下の太いパイプに上のパイプが差し込まれ、継ぎ目を蝶ボルトとメモリーロックで留める
         const joint = Math.max(0.52, Math.min(cupY - 0.08, 0.66));
-        bag.add(chrome, rod(v(base.x, HIHAT_BASE_Y, base.z), v(base.x, joint, base.z), 0.0135, 16));
+        bag.add(chrome, rod(v(base.x, hihatBaseY(), base.z), v(base.x, joint, base.z), 0.0135, 16));
         bag.add(chrome, rod(v(base.x, joint, base.z), v(base.x, cupY, base.z), 0.011, 16));
         clampJoint(bag, v(base.x, joint, base.z), 0.0135, -yaw + Math.PI / 2);
         memoryLock(bag, v(base.x, joint + 0.03, base.z), 0.011, -yaw + Math.PI / 2);

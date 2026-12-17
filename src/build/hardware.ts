@@ -156,7 +156,11 @@ export function boomStand(bag: Bag, base: THREE.Vector3, attach: THREE.Vector3, 
  */
 /** ハイハットのペダル（支柱の真下が原点、-Z が奏者側）。
  *  支柱の下端の台座（中にばね）・台座から床へ降りる左右の枠・床の底板・踏み板・つま先から台座へ真っすぐ上がるチェーン */
-export const HIHAT_BASE_Y = 0.165;
+const HIHAT_BASE_Y = 0.165;
+/** ハイハットの支柱の下端の高さ（Blender のペダルがあるときはその受け口の上端） */
+export function hihatBaseY() {
+  return hasPart('hihat_pedal_alu') ? PEDAL_GLB.hihatTubeY : HIHAT_BASE_Y;
+}
 function hihatPedal(local: Bag, chrome: THREE.Material, rubber: THREE.Material) {
   const heel = v(0, 0.024, -0.31);
   const toe = v(0, 0.07, -0.012);
@@ -181,7 +185,27 @@ function hihatPedal(local: Bag, chrome: THREE.Material, rubber: THREE.Material) 
   local.add(chrome, rod(v(0, toe.y + 0.012, -0.004), v(0, 0.1, -0.004), 0.003, 8));
 }
 
+const PEDAL_MATS = ['chrome', 'alu', 'black', 'rubber', 'felt'];
+/** blender/pedal_dw.py と同じ値: ビーターの軸を留める部品の高さと、支柱の位置（奏者側が -Z） */
+export const PEDAL_GLB = { hubY: 0.202, postZ: -0.03, hihatTubeY: 0.19 };
+
+function addPedalParts(bag: Bag, prefix: string, M: THREE.Matrix4) {
+  for (const m of PEDAL_MATS) if (hasPart(`${prefix}_${m}`)) addPart(bag, `${prefix}_${m}`, M);
+}
+
 export function pedal(bag: Bag, M: THREE.Matrix4, opts: { kick: boolean; beaterY?: number }) {
+  // Blender で作ったペダル（DW 9000 / 9500 を参考）。読み込めなかったときは下のコードの形を使う
+  if (opts.kick && hasPart('kick_pedal_alu') && hasPart('kick_beater_felt')) {
+    addPedalParts(bag, 'kick_pedal', M);
+    const by = opts.beaterY ?? 0.4;
+    bag.add(standMaterial(), rod(v(0, PEDAL_GLB.hubY, PEDAL_GLB.postZ), v(0, by - 0.02, PEDAL_GLB.postZ), 0.0035, 12), M);
+    addPedalParts(bag, 'kick_beater', M.clone().multiply(new THREE.Matrix4().makeTranslation(0, by, PEDAL_GLB.postZ)));
+    return;
+  }
+  if (!opts.kick && hasPart('hihat_pedal_alu')) {
+    addPedalParts(bag, 'hihat_pedal', M);
+    return;
+  }
   const chrome = standMaterial();
   const rubber = rubberMaterial();
   const local = new Bag();
