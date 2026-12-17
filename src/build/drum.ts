@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { INCH, type DrumItem, type DrumKind, type Kit } from '../model';
 import { Bag, plank, ringM, v } from './geo';
 import { makerSpec, tomArmAttach, type LugStyle } from './makers';
-import { SNARE_GLB, hasParts, partGeometry, partMaterial } from './parts';
+import { KICK_GLB, SNARE_GLB, hasPart, hasParts, partGeometry, partMaterial } from './parts';
 import {
   badgeMaterial, dotMaterial, feltMaterial, hardwareMaterial, headMaterial, innerShellMaterial, rubberMaterial,
   shellMaterial, snareMetalMaterial, snareWireMaterial,
@@ -223,6 +223,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   // Blender で作った DW Collector's の部品（GLB）を使うスネア。ストレイナーの高さが要るので 5" 以上の深さに限る
   const glb = isSnare && spec.lug === 'turret' && hasParts() && item.depth >= 5;
   const flip = new THREE.Matrix4().makeRotationX(Math.PI);
+  // バスドラムのクローと T ロッドは Blender の部品（kit-parts.glb）。形はメーカー共通
+  const kickGlb = isKick && hasPart('kick_claw') && hasPart('kick_trod');
 
   // ── シェル ──
   if (metalShell) {
@@ -313,7 +315,16 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     const a = ((i + phase) / n) * Math.PI * 2 + kickOff;
     for (const sd of [1, -1] as const) {
       const y = (d: number) => (sd === 1 ? -d : -D + d); // ヘッド面からの距離 → y
-      if (isKick) {
+      if (kickGlb) {
+        // 原点 = ロッドの軸とヘッド面の交点、+Y = ヘッドから外へ
+        const at = ringM(a, rodR, y(0)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
+        bag.add(partMaterial('kick_claw', kit.hardware), partGeometry('kick_claw'), at.clone());
+        bag.fine(() => {
+          bag.add(partMaterial('kick_trod', kit.hardware), partGeometry('kick_trod'), at.clone());
+          bag.add(spec.clawPad === 'felt' ? felt : rubber, rbox(0.013, KICK_GLB.padT, 0.032, 0.0005),
+            ringM(a, rodR + KICK_GLB.padX, y(-(KICK_GLB.hoopTop + KICK_GLB.padT / 2))));
+        });
+      } else if (isKick) {
         // フープに掛かるダイキャストのクロー。DW の部品は長さ 2-1/4"・幅 2"。当てはフェルトかゴム
         bag.add(metal, clawTop(), ringM(a, R + 0.0125, y(-0.0136)).multiply(sd === 1 ? new THREE.Matrix4() : flip));
         bag.add(metal, rbox(0.006, 0.012, 0.04, 0.002), ringM(a, R + 0.0035, y(-0.007)));
@@ -351,8 +362,9 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       const rodEnd = style === 'onePiece' ? longFrom + 0.002
         : style === 'bridge' ? footAt - 0.004
           : (centerLug ? D / 2 : lugAt) - (glb ? SNARE_GLB.lugHeight : side1.h) / 2 + 0.002;
-      const rodStart = glb ? SNARE_GLB.flangeTop : 0.014;
-      if (glb) {
+      // Blender のクローはロッドが通る筒の中からロッドが出る（ヘッド面より外）
+      const rodStart = glb ? SNARE_GLB.flangeTop : kickGlb ? -KICK_GLB.bossBottom - 0.002 : 0.014;
+      if (glb || (kickGlb && hasPart('thread_sample'))) {
         // ネジ山は焼き込んだ法線マップ（1 ピッチ = 1 枚）を長さ方向に繰り返して貼る
         const len = rodEnd - rodStart;
         bag.add(partMaterial('thread_sample', kit.hardware, len / SNARE_GLB.threadPitch), new THREE.CylinderGeometry(0.0025, 0.0025, len, 12, 1, true), ringM(a, rodR, y((rodStart + rodEnd) / 2)));

@@ -7,7 +7,8 @@ import { hardwareSpec } from './materials';
 // 部品は「原点 = 胴の表面、+X = 外向き、Y = 胴の軸」で作ってあり、ringM でそのまま置ける。
 // 読み込めなかったときは PARTS が空のままになり、drum.ts は従来のコードで作った形を使う。
 
-const URL = `${import.meta.env.BASE_URL}models/snare-parts.glb`;
+// snare-parts.glb: スネアの部品（blender/snare_dw.py）、kit-parts.glb: バスドラムなどの金具（blender/kit_dw.py）
+const URLS = ['snare-parts.glb', 'kit-parts.glb'].map((f) => `${import.meta.env.BASE_URL}models/${f}`);
 
 interface Part {
   geometry: THREE.BufferGeometry;
@@ -27,28 +28,44 @@ export const SNARE_GLB = {
 };
 
 export async function loadParts() {
-  try {
-    const gltf = await new GLTFLoader().loadAsync(URL);
-    gltf.scene.updateMatrixWorld(true);
-    gltf.scene.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      const material = mesh.material as THREE.MeshStandardMaterial;
-      const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
-      // テクスチャを使わない部品は UV・接線を捨てる（同じ素材の部品どうしを 1 つにまとめられるように）
-      if (!material.map && !material.normalMap && !material.roughnessMap && !material.aoMap) {
-        geometry.deleteAttribute('uv');
-        geometry.deleteAttribute('tangent');
-      }
-      PARTS.set(mesh.name, { geometry, material });
-    });
-  } catch (e) {
-    console.warn('snare-parts.glb を読み込めませんでした。コードで作った形を使います。', e);
-  }
+  await Promise.all(URLS.map(async (url) => {
+    try {
+      const gltf = await new GLTFLoader().loadAsync(url);
+      gltf.scene.updateMatrixWorld(true);
+      gltf.scene.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const material = mesh.material as THREE.MeshStandardMaterial;
+        const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+        // テクスチャを使わない部品は UV・接線を捨てる（同じ素材の部品どうしを 1 つにまとめられるように）
+        if (!material.map && !material.normalMap && !material.roughnessMap && !material.aoMap) {
+          geometry.deleteAttribute('uv');
+          geometry.deleteAttribute('tangent');
+        }
+        PARTS.set(mesh.name, { geometry, material });
+      });
+    } catch (e) {
+      console.warn(`${url} を読み込めませんでした。コードで作った形を使います。`, e);
+    }
+  }));
 }
 
+/** バスドラムの部品の寸法の決まりごと（blender/kit_dw.py と同じ値。ロッドの軸から・ヘッド面から外へ） */
+export const KICK_GLB = {
+  hoopTop: 0.012, // 木製フープの上面
+  padT: 0.0016, // クローとフープの間の当て
+  padX: -0.011, // 当ての中心（ロッドの軸から見て内側）
+  bossBottom: 0.004, // ロッドが通る筒の下端
+};
+
+/** その部品が読み込めたか */
+export function hasPart(name: string) {
+  return PARTS.has(name);
+}
+
+/** スネアの部品（snare-parts.glb）が読み込めたか */
 export function hasParts() {
-  return PARTS.size > 0;
+  return PARTS.has('lug');
 }
 
 /** 部品の形（呼び出し側で変形してよい複製） */

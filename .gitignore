@@ -4,3 +4,4 @@ dist
 ios/App/App/public
 ios/App/build
 ios/DerivedData
+__pycache__

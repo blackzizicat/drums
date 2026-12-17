@@ -1038,4 +1038,6 @@ def main():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(BUILD, 'snare_dw.blend'))
 
 
-main()
+# 他のスクリプト（kit_dw.py など）から部品づくりの道具だけを使えるように、直接実行したときだけ動かす
+if __name__ == '__main__':
+    main()
