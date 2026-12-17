@@ -5,9 +5,10 @@ import { createItem, faceThrone, itemTitle, loadKit, placementLimits, presetKit,
 import { BACKDROPS, Stage } from './stage';
 import { UI } from './ui';
 import { loadRealAssets } from './assets';
+import { loadParts } from './build/parts';
 
-// 実写素材（HDRI・テクスチャ）を先に読み込む。無ければ手続き生成の素材で動く。
-await loadRealAssets();
+// 実写素材（HDRI・テクスチャ）と Blender で作った部品を先に読み込む。無ければコードで作った形と素材で動く。
+await Promise.all([loadRealAssets(), loadParts()]);
 const stage = new Stage(document.getElementById('stage') as HTMLCanvasElement);
 let kit: Kit = loadKit() ?? presetKit();
 const view = new KitView(kit);

@@ -443,6 +443,10 @@ const HARDWARE: Record<HardwareFinish, { color: string; roughness: number }> = {
   satin: { color: '#c9cacd', roughness: 0.42 },
 };
 
+export function hardwareSpec(finish: HardwareFinish) {
+  return HARDWARE[finish];
+}
+
 export function hardwareMaterial(finish: HardwareFinish) {
   return cached(`hw-${finish}`, () => {
     const spec = HARDWARE[finish];

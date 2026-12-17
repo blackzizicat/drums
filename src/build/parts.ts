@@ -1,0 +1,93 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { HardwareFinish } from '../model';
+import { hardwareSpec } from './materials';
+
+// Blender で作り込んだ部品（public/models/snare-parts.glb、blender/snare_dw.py で生成）を読み込む。
+// 部品は「原点 = 胴の表面、+X = 外向き、Y = 胴の軸」で作ってあり、ringM でそのまま置ける。
+// 読み込めなかったときは PARTS が空のままになり、drum.ts は従来のコードで作った形を使う。
+
+const URL = `${import.meta.env.BASE_URL}models/snare-parts.glb`;
+
+interface Part {
+  geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial;
+}
+
+const PARTS = new Map<string, Part>();
+
+/** GLB の寸法の決まりごと（blender/snare_dw.py と同じ値） */
+export const SNARE_GLB = {
+  flangeTop: 0.0185 - 0.0023, // ヘッド面から下フランジの上面（ワッシャーの座面）まで
+  strapY: 0.003, // ヘッド面から外側へ、スナッピーのひもの高さ
+  lugHeight: 0.048,
+  threadPitch: 0.0008,
+  coilPitch: 0.0003,
+  coilRadius: 0.0007,
+};
+
+export async function loadParts() {
+  try {
+    const gltf = await new GLTFLoader().loadAsync(URL);
+    gltf.scene.updateMatrixWorld(true);
+    gltf.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const material = mesh.material as THREE.MeshStandardMaterial;
+      const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+      // テクスチャを使わない部品は UV・接線を捨てる（同じ素材の部品どうしを 1 つにまとめられるように）
+      if (!material.map && !material.normalMap && !material.roughnessMap && !material.aoMap) {
+        geometry.deleteAttribute('uv');
+        geometry.deleteAttribute('tangent');
+      }
+      PARTS.set(mesh.name, { geometry, material });
+    });
+  } catch (e) {
+    console.warn('snare-parts.glb を読み込めませんでした。コードで作った形を使います。', e);
+  }
+}
+
+export function hasParts() {
+  return PARTS.size > 0;
+}
+
+/** 部品の形（呼び出し側で変形してよい複製） */
+export function partGeometry(name: string) {
+  const p = PARTS.get(name);
+  if (!p) throw new Error(`part not found: ${name}`);
+  return p.geometry.clone();
+}
+
+const matCache = new Map<string, THREE.MeshStandardMaterial>();
+
+/**
+ * 金具の素材。焼き込んだ法線・AO はそのままに、色と粗さだけを金具の仕上げ（クローム・黒・金など）に合わせる。
+ * repeatY を渡すと、テクスチャを長さ方向に繰り返す（ネジ山・コイルをコードで作った円柱に貼るとき）。
+ */
+export function partMaterial(name: string, finish?: HardwareFinish, repeatY?: number) {
+  const key = `${name}|${finish ?? ''}|${repeatY ? repeatY.toFixed(1) : ''}`;
+  let m = matCache.get(key);
+  if (m) return m;
+  const src = PARTS.get(name)?.material;
+  if (!src) throw new Error(`part not found: ${name}`);
+  m = src.clone();
+  if (finish) {
+    const spec = hardwareSpec(finish);
+    m.color.set(spec.color);
+    m.roughness = spec.roughness * (m.roughnessMap ? 1.6 : 1.35);
+    m.metalness = 1;
+  }
+  if (repeatY) {
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'aoMap', 'metalnessMap'] as const) {
+      const t = m[k];
+      if (!t) continue;
+      const c = t.clone();
+      c.wrapS = c.wrapT = THREE.RepeatWrapping;
+      c.repeat.set(1, repeatY);
+      c.needsUpdate = true;
+      m[k] = c;
+    }
+  }
+  matCache.set(key, m);
+  return m;
+}

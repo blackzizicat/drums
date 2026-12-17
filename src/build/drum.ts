@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { INCH, type DrumItem, type DrumKind, type Kit } from '../model';
-import { Bag, ringM } from './geo';
+import { Bag, plank, ringM, v } from './geo';
 import { makerSpec, tomArmAttach, type LugStyle } from './makers';
+import { SNARE_GLB, hasParts, partGeometry, partMaterial } from './parts';
 import {
   badgeMaterial, dotMaterial, feltMaterial, hardwareMaterial, headMaterial, innerShellMaterial, rubberMaterial,
   shellMaterial, snareMetalMaterial, snareWireMaterial,
@@ -194,6 +195,9 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const kitShell = shellMaterial(kit.shell.color, kit.shell.finish);
   const shell = metalShell ? snareMetalMaterial(snareShell) : snareShell === 'wood' ? shellMaterial('#c8975a', 'wood') : kitShell;
   const lining = metalShell ? shell : innerShellMaterial();
+  // Blender で作った DW Collector's の部品（GLB）を使うスネア。ストレイナーの高さが要るので 5" 以上の深さに限る
+  const glb = isSnare && spec.lug === 'turret' && hasParts() && item.depth >= 5;
+  const flip = new THREE.Matrix4().makeRotationX(Math.PI);
 
   // ── シェル ──
   if (metalShell) {
@@ -227,8 +231,9 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     const skin = film(R - 0.0042, side === -1 ? port : undefined);
     skin.rotateX((-side * Math.PI) / 2);
     skin.translate(0, y0 + side * 0.0015, 0);
-    bag.add(head, skin);
-    bag.add(head, lathe(R, y0, side, HEAD_COLLAR));
+    const skinMat = glb && item.head === 'coated' ? coatedHead() : head;
+    bag.add(skinMat, skin);
+    bag.add(skinMat, lathe(R, y0, side, HEAD_COLLAR));
     if (item.head === 'dot' && side === 1) {
       const dot = new THREE.CircleGeometry(R * 0.42, 64);
       dot.rotateX(-Math.PI / 2);
@@ -239,6 +244,10 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       // 胴と同じ仕上げの木製フープ。DW（"matching wood bass drum hoops"）・YAMAHA（"Wood hoop"）は公式に記載。
       // 他社は記載を確かめられていないが、上位機種は木製が多いので同じにしている。
       bag.add(kitShell, lathe(R, y0, side, WOOD_HOOP));
+    } else if (glb && item.diameter === 14) {
+      // 14" は Blender で作ったフープ（ボルト穴、スナッピー側はスネアゲート付き）
+      const name = side === 1 ? 'hoop14_batter' : 'hoop14_snare';
+      bag.add(partMaterial(name, kit.hardware), partGeometry(name), new THREE.Matrix4().makeTranslation(0, y0, 0));
     } else if (spec.hoop === 'diecast') {
       bag.add(metal, lathe(R, y0, side, DIECAST_HOOP));
     } else {
@@ -263,7 +272,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const lugAt = isKick ? 0.088 : 0.06; // 片側用ラグの中心の、ヘッド面からの距離
   const side1 = sideLug(style, isKick);
   const separate = style !== 'onePiece' && style !== 'bridge';
-  const centerLug = separate && !isKick && D < 2 * lugAt + 0.0065;
+  // GLB のスネアは DW の浅いスネアと同じく、各列の中央に 1 個のタレットラグを置き、上下からボルトをねじ込む
+  const centerLug = glb ? D < 0.17 : separate && !isKick && D < 2 * lugAt + 0.0065;
   const longFrom = isKick ? 0.06 : 0.032; // 一体型・橋形のラグの端の、ヘッド面からの距離
   const longLen = Math.max(0.03, D - 2 * longFrom);
   const footAt = Math.min(longFrom + 0.012, D / 2 - 0.008);
@@ -293,6 +303,13 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
           bag.add(metal, handle, ringM(a, rodR, y(-0.04)));
           for (const e of [1, -1]) bag.add(metal, new THREE.SphereGeometry(0.0046, 12, 8).translate(0, 0, e * 0.025), ringM(a, rodR, y(-0.04)));
         });
+      } else if (glb) {
+        // M5 の四角頭ボルトとワッシャー（Blender の部品）。原点 = 下フランジ上面の座面、軸は胴の内側へ
+        const seat = ringM(a, rodR, y(SNARE_GLB.flangeTop)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
+        bag.fine(() => {
+          bag.add(partMaterial('bolt', kit.hardware), partGeometry('bolt'), seat.clone());
+          bag.add(partMaterial('washer', kit.hardware), partGeometry('washer'), seat.clone());
+        });
       } else {
         if (spec.hoop === 'diecast') {
           // ダイキャストフープのボルトを通す耳
@@ -307,9 +324,13 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       // ボルトの見えている部分: ワッシャーの下からラグの上端まで
       const rodEnd = style === 'onePiece' ? longFrom + 0.002
         : style === 'bridge' ? footAt - 0.004
-          : (centerLug ? D / 2 : lugAt) - side1.h / 2 + 0.002;
-      const rodStart = 0.014;
-      if (rodEnd > rodStart) {
+          : (centerLug ? D / 2 : lugAt) - (glb ? SNARE_GLB.lugHeight : side1.h) / 2 + 0.002;
+      const rodStart = glb ? SNARE_GLB.flangeTop : 0.014;
+      if (glb) {
+        // ネジ山は焼き込んだ法線マップ（1 ピッチ = 1 枚）を長さ方向に繰り返して貼る
+        const len = rodEnd - rodStart;
+        bag.add(partMaterial('thread_sample', kit.hardware, len / SNARE_GLB.threadPitch), new THREE.CylinderGeometry(0.0025, 0.0025, len, 12, 1, true), ringM(a, rodR, y((rodStart + rodEnd) / 2)));
+      } else if (rodEnd > rodStart) {
         bag.add(metal, new THREE.CylinderGeometry(0.0025, 0.0025, rodEnd - rodStart, 8), ringM(a, rodR, y((rodStart + rodEnd) / 2)));
       }
       if (separate && !centerLug) {
@@ -323,7 +344,10 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         bag.add(metal, new THREE.CylinderGeometry(0.0052, 0.0052, 0.012, 14), ringM(a, rodR, y(footAt - 0.002)));
       }
     }
-    if (centerLug) {
+    if (centerLug && glb) {
+      bag.add(partMaterial('lug', kit.hardware), partGeometry('lug'), ringM(a, Rs, -D / 2));
+      bag.add(partMaterial('lug_gasket'), partGeometry('lug_gasket'), ringM(a, Rs, -D / 2));
+    } else if (centerLug) {
       bag.add(metal, side1.geo.clone(), ringM(a, Rs, -D / 2));
       bag.add(rubber, lugGasket(side1.gasket), ringM(a, Rs - 0.0002, -D / 2));
     }
@@ -372,7 +396,33 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     bag.add(rubber, new THREE.CylinderGeometry(0.0034, 0.0034, 0.0006, 16).rotateZ(Math.PI / 2), ringM(badgeA, Rs + 0.0017, badgeY));
   });
 
-  if (isSnare) {
+  if (glb) {
+    // MAG スロウオフ（0°）と 5 段階のバットプレート（180°）。どちらも原点 = スナッピーのひもを留める点
+    const strapY = -D - SNARE_GLB.strapY;
+    bag.add(partMaterial('strainer', kit.hardware), partGeometry('strainer'), ringM(0, Rs, strapY));
+    bag.add(partMaterial('buttplate', kit.hardware), partGeometry('buttplate'), ringM(Math.PI, Rs, strapY));
+    // スナッピー: 細いコイルの線 20 本（コイルは焼き込んだ法線マップを繰り返す）と、両端の端板
+    const px = R * 0.86;
+    const wireLen = 2 * px - 0.012;
+    const coil = partMaterial('coil_sample', undefined, wireLen / SNARE_GLB.coilPitch);
+    bag.fine(() => {
+      for (let k = 0; k < 20; k++) {
+        const z = (k / 19 - 0.5) * 0.044;
+        const wire = new THREE.CylinderGeometry(SNARE_GLB.coilRadius, SNARE_GLB.coilRadius, wireLen, 8, 1, true);
+        wire.rotateZ(Math.PI / 2);
+        wire.translate(0, -D - 0.0023, z); // 裏ヘッドにほぼ接する
+        bag.add(coil, wire);
+      }
+    });
+    const plateMat = partMaterial('snare_plate', kit.hardware);
+    for (const s of [1, -1]) {
+      const m = new THREE.Matrix4().makeTranslation(s * px, -D - 0.0038, 0);
+      if (s < 0) m.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+      bag.add(plateMat, partGeometry('snare_plate'), m);
+      // ひも: 端板の外端から、フープのスネアゲートをくぐって留め具へ
+      bag.add(rubber, plank(v(s * (px + 0.004), -D - 0.0047, 0), v(s * (Rs + 0.02), strapY, 0), 0.012, 0.0006));
+    }
+  } else if (isSnare) {
     // ストレイナー（レバーとノブ付き）/ バットプレート
     const sh = Math.min(0.06, D * 0.62);
     bag.add(metal, lugBody(1.15, sh / 0.05), ringM(0, Rs, -D / 2));
@@ -498,3 +548,13 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
 }
 
 export const FLOOR_LEG_PHASE = Math.PI / 6;
+
+let coatedHeadMat: THREE.MeshStandardMaterial | null = null;
+/** Blender で作ったコーテッドヘッドの素材（ザラ塗りの法線・粗さ、スティックの跡）。UV はヘッド全面で 0〜1 */
+function coatedHead() {
+  if (!coatedHeadMat) {
+    coatedHeadMat = partMaterial('head_sample').clone();
+    coatedHeadMat.side = THREE.DoubleSide;
+  }
+  return coatedHeadMat;
+}
