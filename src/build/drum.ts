@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { INCH, type DrumItem, type DrumKind, type Kit } from '../model';
 import { Bag, plank, ringM, v } from './geo';
 import { makerSpec, tomArmAttach, type LugStyle } from './makers';
+import { lugParts } from './lugs';
 import { KICK_GLB, SNARE_GLB, hasPart, hasParts, partGeometry, partMaterial } from './parts';
 import {
   badgeMaterial, dotMaterial, feltMaterial, hardwareMaterial, headMaterial, innerShellMaterial, rubberMaterial,
@@ -322,6 +323,31 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const footAt = Math.min(longFrom + 0.012, D / 2 - 0.008);
   // ダイキャストフープはボルトを通す耳が厚いので、ワッシャーが少し上になる
   const washerD = !isKick && spec.hoop === 'diecast' ? 0.0118 : 0.0133;
+  // Blender で作ったメーカーごとのラグ（lug-parts.glb）。読めたときは上の従来の形の代わりに使う
+  const LP = lugParts(style, isKick);
+  let lpAt = 0; // 片側用: フープ側の端、タレット: 中心、一体型: 台座の端の、ヘッド面からの距離
+  let lpCenter = false; // タレットを各列の中央に 1 個だけ置く（浅い胴）
+  let barLen = 0;
+  if (LP) {
+    if (LP.centered) {
+      const at = Math.min(lugAt, D / 2 - LP.top - 0.0015);
+      lpCenter = isSnare ? D < 0.17 : at < 0.035;
+      lpAt = lpCenter ? D / 2 : at;
+    } else if (LP.bar) {
+      lpAt = Math.max(0.017, Math.min(longFrom, D / 2 - LP.len));
+      barLen = D - 2 * (lpAt + LP.len - 0.002);
+    } else {
+      // 浅い胴では上下のラグを中央で背中合わせにする
+      lpAt = Math.max(0.017, Math.min(isKick ? 0.064 : 0.036, D / 2 - LP.len - 0.0005));
+    }
+  }
+  const addLug = (m: THREE.Matrix4) => {
+    if (!LP) return;
+    bag.add(partMaterial(LP.name, kit.hardware), partGeometry(LP.name), m.clone());
+    if (LP.gasket) bag.add(partMaterial(LP.gasket), partGeometry(LP.gasket), m.clone());
+    const nut = LP.nut;
+    if (nut) bag.fine(() => bag.add(partMaterial(nut), partGeometry(nut), m.clone()));
+  };
   // ラグの並びの位相。タムはタムマウント（ローカル +Z = 角度 -π/2、円周の 3/4）がラグとラグの真ん中に来るようにする。
   const frac = (x: number) => x - Math.floor(x);
   const phase = item.kind === 'tom' ? frac(0.75 * n - 0.5) : 0.5;
@@ -385,7 +411,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         });
       }
       // ボルトの見えている部分: ワッシャーの下からラグの上端まで
-      const rodEnd = style === 'onePiece' ? longFrom + 0.002
+      const rodEnd = LP ? lpAt - LP.top + 0.003
+        : style === 'onePiece' ? longFrom + 0.002
         : style === 'bridge' ? footAt - 0.004
           : (centerLug ? D / 2 : lugAt) - (lugGlb ? SNARE_GLB.lugHeight : side1.h) / 2 + 0.002;
       // Blender のクローはロッドが通る筒の中からロッドが出る（ヘッド面より外）
@@ -397,7 +424,9 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       } else if (rodEnd > rodStart) {
         bag.add(metal, new THREE.CylinderGeometry(0.0025, 0.0025, rodEnd - rodStart, 8), ringM(a, rodR, y((rodStart + rodEnd) / 2)));
       }
-      if (separate && !centerLug && lugGlb) {
+      if (LP) {
+        if (!lpCenter) addLug(ringM(a, Rs, y(lpAt)).multiply(sd === 1 ? new THREE.Matrix4() : flip));
+      } else if (separate && !centerLug && lugGlb) {
         const at = ringM(a, Rs, y(lugAt)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
         bag.add(partMaterial('lug', kit.hardware), partGeometry('lug'), at.clone());
         bag.add(partMaterial('lug_gasket'), partGeometry('lug_gasket'), at.clone());
@@ -405,25 +434,30 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         bag.add(metal, side1.geo.clone(), ringM(a, Rs, y(lugAt)));
         bag.add(rubber, lugGasket(side1.gasket), ringM(a, Rs - 0.0002, y(lugAt)));
       }
-      if (style === 'bridge') {
+      if (style === 'bridge' && !LP) {
         // 橋の足（胴との接点）と、ボルトを受ける端のナット
         bag.add(metal, rbox(0.0105, 0.012, 0.013, 0.0035), ringM(a, Rs + 0.0052, y(footAt)));
         bag.add(rubber, rbox(0.0012, 0.0135, 0.0145, 0.0005), ringM(a, Rs + 0.0001, y(footAt)));
         bag.add(metal, new THREE.CylinderGeometry(0.0052, 0.0052, 0.012, 14), ringM(a, rodR, y(footAt - 0.002)));
       }
     }
-    if (centerLug && lugGlb) {
+    if (LP) {
+      if (lpCenter) addLug(ringM(a, Rs, -D / 2));
+      if (LP.bar && barLen > 0) {
+        bag.add(partMaterial(LP.bar, kit.hardware), partGeometry(LP.bar).scale(1, barLen, 1), ringM(a, Rs, -D / 2));
+      }
+    } else if (centerLug && lugGlb) {
       bag.add(partMaterial('lug', kit.hardware), partGeometry('lug'), ringM(a, Rs, -D / 2));
       bag.add(partMaterial('lug_gasket'), partGeometry('lug_gasket'), ringM(a, Rs, -D / 2));
     } else if (centerLug) {
       bag.add(metal, side1.geo.clone(), ringM(a, Rs, -D / 2));
       bag.add(rubber, lugGasket(side1.gasket), ringM(a, Rs - 0.0002, -D / 2));
     }
-    if (style === 'onePiece') {
+    if (style === 'onePiece' && !LP) {
       bag.add(metal, longLug(isKick ? longLen : longLen), ringM(a, Rs, -D / 2));
       bag.add(rubber, lugGasket((longLen + 0.009) / 0.051), ringM(a, Rs - 0.0002, -D / 2));
     }
-    if (style === 'bridge') {
+    if (style === 'bridge' && !LP) {
       // 足と足の間を渡る棒（胴から浮いている）
       const span = D - 2 * footAt + 0.004;
       bag.add(metal, new THREE.CylinderGeometry(0.0042, 0.0042, span, 12), ringM(a, rodR, -D / 2));

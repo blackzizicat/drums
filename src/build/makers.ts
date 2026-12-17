@@ -2,16 +2,17 @@ import type { DrumKind, Kit, Maker } from '../model';
 
 /**
  * メーカーごとの金属パーツの違い。各社の上位機種を手本にする。
- * 出典で確かめられたのは名前と種類まで（下の各行のコメント）。ラグなどの外形は写真で照合できておらず、近い形で作っている。
+ * 出典で確かめられたのは名前と種類まで（下の各行のコメント）。
+ * ラグの外形は各社の上位機種の写真（販売店の商品写真・公式サイト）と照合し、blender/lugs.py で作った（lug-parts.glb）。
  */
 export type LugStyle =
-  | 'turret' // 上下別々の小さな鋳物ラグ
-  | 'compact' // 上下別々の角ばったラグ
-  | 'onePiece' // 上下をつなぐ 1 本の長いラグ
-  | 'bridge' // 2 か所の小さな足で胴に留まる橋形のラグ
-  | 'round' // 上下別々の丸い小型ラグ
-  | 'slim' // 上下別々の細身のラグ（ネジ穴の間隔が狭い）
-  | 'mini'; // 上下別々の小型で軽いラグ
+  | 'turret' // DW Collector's・Canopus Neo-Vintage: 胴から突き出た円い糸巻き形。くびれをボルトが縦に貫く
+  | 'compact' // TAMA Starclassic（MSL-SCT / MSL-SCB）: フープ側が高く、胴の中央へ 1/4 円で下がる。裾に段
+  | 'onePiece' // YAMAHA Recording Custom: 上下の端が涙形にふくらみ、間を細い棒がつなぐ 1 本のラグ
+  | 'bridge' // Pearl Masters（CL-100 / CL-250）: 片側ずつ、2 つの足で胴に乗る橋形。フープ側に真鍮のナット
+  | 'round' // Gretsch USA Custom: 小さな卵形。フープ側が高く、なだらかに下がる
+  | 'slim' // SONOR SQ2: ゴムの円座に立つ細い柱と、ボルトを受ける小さな筒
+  | 'mini'; // Ludwig Classic Maple（Mini Classic）: 先細りの弾丸形の胴に 3 本の溝、広がった裾
 
 export type HoopStyle = 'steel' | 'diecast';
 
