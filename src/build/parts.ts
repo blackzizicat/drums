@@ -9,8 +9,9 @@ import { hardwareSpec } from './materials';
 
 // snare-parts.glb: スネアの部品（blender/snare_dw.py）、kit-parts.glb: バスドラムなどの金具（blender/kit_dw.py）、
 // stand-parts.glb: スタンドの金具と三脚の脚（blender/stand_dw.py）、pedal-parts.glb: キックとハイハットのペダル（blender/pedal_dw.py）、
-// lug-parts.glb: メーカーごとのラグ（blender/lugs.py）、holder-parts.glb: スネアスタンドのかご・タムホルダー・フロアタムの脚の部品（blender/holder_dw.py）
-const URLS = ['snare-parts.glb', 'kit-parts.glb', 'stand-parts.glb', 'pedal-parts.glb', 'lug-parts.glb', 'holder-parts.glb'].map((f) => `${import.meta.env.BASE_URL}models/${f}`);
+// lug-parts.glb: メーカーごとのラグ（blender/lugs.py）、holder-parts.glb: スネアスタンドのかご・タムホルダー・フロアタムの脚の部品（blender/holder_dw.py）、
+// cymbal-parts.glb: シンバルの表面のテクスチャ（blender/cymbal.py）
+const URLS = ['snare-parts.glb', 'kit-parts.glb', 'stand-parts.glb', 'pedal-parts.glb', 'lug-parts.glb', 'holder-parts.glb', 'cymbal-parts.glb'].map((f) => `${import.meta.env.BASE_URL}models/${f}`);
 
 interface Part {
   geometry: THREE.BufferGeometry;
@@ -66,6 +67,18 @@ export const HOLDER_GLB = {
   ftBracketLeg: 0.033, // フロアタムのブラケット: 胴の表面から脚の軸まで
   ftBracketHalf: 0.02,
 };
+
+/** シンバルの表面のテクスチャ（blender/cymbal.py と同じ値）。UV は u = 角度、v = 半径 / 縁の半径 */
+export const CYMBAL_GLB = {
+  normalGain: 4, // 法線マップの傾きは 4 倍で保存してある
+};
+
+/** 部品の素材に付いたテクスチャ（色・法線・粗さ）。部品が無ければ null */
+export function partTextures(name: string) {
+  const m = PARTS.get(name)?.material;
+  if (!m || !m.map) return null;
+  return { map: m.map, normalMap: m.normalMap, roughnessMap: m.roughnessMap };
+}
 
 /** バスドラムの部品の寸法の決まりごと（blender/kit_dw.py と同じ値。ロッドの軸から・ヘッド面から外へ） */
 export const KICK_GLB = {

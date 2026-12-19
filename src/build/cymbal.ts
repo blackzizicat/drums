@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { INCH, type CymbalItem, type CymbalKind } from '../model';
 import { Bag, ball, cyl, rod, v } from './geo';
 import { cymbalMaterial, feltMaterial, standMaterial } from './materials';
+import { CYMBAL_GLB, partTextures } from './parts';
 
 const BELL: Record<CymbalKind, number> = { ride: 0.25, crash: 0.2, splash: 0.22, hihat: 0.22, china: 0.24 };
 const THICK = 0.0013;
@@ -43,13 +44,23 @@ function cymbalGeometry(kind: CymbalKind, diameter: number) {
   const tEdge = thick(last.x);
   const lip = [0.35, 0.7].map((k) => new THREE.Vector2(last.x + tEdge * 0.45 * Math.sin(k * Math.PI), last.y - tEdge * k));
   const pts = [...top, ...lip, ...under];
-  return new THREE.LatheGeometry(pts, 128);
+  const g = new THREE.LatheGeometry(pts, 192);
+  // UV: u = 周の角度（LatheGeometry のまま）、v = 中心からの距離 / R（表と裏で同じ模様。blender/cymbal.py の画像の並び）
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) uv.setY(i, Math.min(1, Math.hypot(pos.getX(i), pos.getZ(i)) / R));
+  return g;
+}
+
+function surfaceMaterial(item: CymbalItem) {
+  const t = partTextures(`cymbal_${item.finish}`);
+  return cymbalMaterial(item.finish, t ? { ...t, normalGain: CYMBAL_GLB.normalGain } : null);
 }
 
 /** シンバル本体（ハイハットは上下 2 枚）。原点=（トップ）カップ頂点。 */
 export function buildCymbalBody(item: CymbalItem) {
   const bag = new Bag();
-  const mat = cymbalMaterial(item.finish);
+  const mat = surfaceMaterial(item);
   const chrome = standMaterial();
   const felt = feltMaterial();
   const h = cymbalHeight(item.kind, item.diameter);

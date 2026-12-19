@@ -510,7 +510,34 @@ const CYMBAL: Record<CymbalFinish, { color: string; roughness: number; bump: num
   dry: { color: '#a08a62', roughness: 0.75, bump: 1.6, aniso: 0.2 },
 };
 
-export function cymbalMaterial(finish: CymbalFinish) {
+/** シンバルの表面の画像（blender/cymbal.py）。cymbal.ts が GLB から渡す */
+export interface CymbalTextures {
+  map: THREE.Texture;
+  normalMap: THREE.Texture | null;
+  roughnessMap: THREE.Texture | null;
+  normalGain: number;
+}
+
+// 画像を使うときの仕上げごとの色と異方性（粗さは画像に入っている）
+const CYMBAL_GLB_LOOK: Record<CymbalFinish, { color: string; aniso: number }> = {
+  standard: { color: '#e8c070', aniso: 0.55 },
+  brilliant: { color: '#f5cb66', aniso: 0.35 },
+  dry: { color: '#9c8458', aniso: 0.1 },
+};
+
+export function cymbalMaterial(finish: CymbalFinish, glb?: CymbalTextures | null) {
+  if (glb) {
+    return cached(`cymbal-glb-${finish}`, () => {
+      const look = CYMBAL_GLB_LOOK[finish];
+      const g = 1 / glb.normalGain;
+      return new THREE.MeshPhysicalMaterial({
+        color: look.color, metalness: 1, roughness: 1,
+        map: glb.map, normalMap: glb.normalMap, normalScale: new THREE.Vector2(g, g), roughnessMap: glb.roughnessMap,
+        anisotropy: look.aniso, anisotropyRotation: Math.PI / 2,
+        side: THREE.DoubleSide,
+      });
+    });
+  }
   return cached(`cymbal-${finish}`, () => {
     const spec = CYMBAL[finish];
     const map = cymbalTex(finish);
