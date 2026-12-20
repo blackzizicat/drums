@@ -61,8 +61,11 @@ export const HOLDER_GLB = {
   tilterCollar: -0.066, // ティルターの原点から、パイプを受ける筒の下端まで
   armL0: 0.1,
   tipPin: [-0.004, -0.015] as const, // フープの外の下の角から腕の先の軸まで（外向き, 上向き）
-  thBaseTop: 0.088,
-  thHeadCollar: -0.066,
+  thBaseTop: 0.128, // タムホルダーの台: 胴との接点から柱の上の締め具の上端まで
+  thHeadCollar: -0.056, // タムホルダーの上の締め具: 玉の高さから下の筒の下端まで
+  thHeadBallX: 0.047, // 左右の玉の中心（±X）
+  thTrack: [-0.032, 0.118] as const, // レールの範囲（Blender の Y。+Y = 奏者側 = Three.js の -Z）
+  thFlute: 0.1, // L アームの先の溝の長さ
   ftTipTop: 0.03,
   ftBracketLeg: 0.033, // フロアタムのブラケット: 胴の表面から脚の軸まで
   ftBracketHalf: 0.02,

@@ -18,9 +18,11 @@
   sb_arm_*     かごの腕（平たい板 2 枚の組）。原点 = かごの中心側の軸、+X へ ARM_L0 の所に先の軸
   sb_tip_*     腕の先のゴム（裏のフープを下と外から受ける）。原点 = フープの外の下の角、+X = 外向き、
                腕の軸は TIP_PIN（外向き, 上向き）
-  th_base_*    タムホルダーの台（バスドラムの胴の上に載る板と、パイプを受ける鋳物）。原点 = 胴との接点、
-               板は胴の軸（Y）に沿う。パイプの受けの上端は高さ TH_BASE_TOP
-  th_head_*    タムホルダーの上の玉の締め具。原点 = 玉の中心、+X に L アームの出る穴、下にパイプを受ける筒（下端 TH_HEAD_COLLAR_Z）
+  th_base_*    タムホルダー（DW 9900BD）の台: 胴の上の溝形のレールと、ラッパ形の柱、上の締め具。原点 = 柱の軸と胴の接点、
+               レールは胴の軸（+Y = 奏者側）に沿う。パイプの受けの上端は高さ TH_BASE_TOP
+  th_head_*    タムホルダーの上の締め具。原点 = 左右の玉の中心を結ぶ線の中点、玉は X = ±TH_HEAD_BALL_X。
+               L アームは玉から横（±X）へ出る。下にパイプを受ける筒（下端 TH_HEAD_COLLAR_Z）
+  th_flute_*   L アームの長い側の先の溝（2 段）。原点 = 先端、-Z へ 0.1m
   ft_tip_*     フロアタムの脚の先のゴム。原点 = 床。脚の棒は高さ FT_TIP_TOP まで差し込む
   ft_lock_*    フロアタムの脚のメモリーロック。原点 = 中心、Z = 脚の軸、+X に締めるボルト
   ft_bracket_* フロアタムの脚を受けるブラケット。原点 = 胴の表面、+X = 外向き、Z = 胴の軸。脚の穴の軸は +X へ FT_BRACKET_LEG、
@@ -50,8 +52,9 @@ TILTER_X = 0.022             # 輪の中心からティルターの原点まで�
 TILTER_COLLAR_Z = -0.066     # ティルターの原点から、パイプを受ける筒の下端まで
 ARM_L0 = 0.100
 TIP_PIN = (-0.004, -0.015)
-TH_BASE_TOP = 0.088
-TH_HEAD_COLLAR_Z = -0.066
+TH_BASE_TOP = 0.128
+TH_HEAD_COLLAR_Z = -0.056
+TH_HEAD_BALL_X = 0.047
 FT_TIP_TOP = 0.030
 FT_BRACKET_LEG = 0.033
 FT_BRACKET_HALF = 0.020
@@ -245,64 +248,98 @@ def build_tip(coll):
 # ───────────────────────── タムホルダー ─────────────────────────
 
 def build_th_base(coll):
+    """DW 9900BD の台（写真で確認: 胴の上に載る溝形のレール、レールの中の丸い足、ラッパ形に細くなる柱、上の締め具）"""
     chrome, rubber, black = [], [], []
-    # バスドラムの胴に沿って反った細長い板（胴の軸 = Y に沿う）と、下のゴム
-    def arc(r, n=17, w=0.026):
-        pts = []
-        for i in range(n):
-            x = -w + 2 * w * i / (n - 1)
-            pts.append((x, math.sqrt(r * r - x * x) - KICK_R))
-        return pts
-    outer = arc(KICK_R + 0.0055)
-    inner = arc(KICK_R + 0.0015)
-    plate = slab_xz('thb_plate', outer + list(reversed(inner)), -0.078, 0.078, coll, bevel=0.0016, seg=2)
-    chrome.append(plate)
-    g_out = arc(KICK_R + 0.0015, w=0.0275)
-    g_in = arc(KICK_R, w=0.0275)
-    rubber.append(slab_xz('thb_gasket', g_out + list(reversed(g_in)), -0.080, 0.080, coll))
-    # 板を胴へ留めるねじ（4 本）
-    for x in (-0.017, 0.017):
-        for y in (-0.064, 0.064):
-            z = math.sqrt((KICK_R + 0.0055) ** 2 - x * x) - KICK_R
-            chrome.append(S.lathe('thb_screw', [(0, z), (0.0042, z), (0.0040, z + 0.0012), (0.0026, z + 0.0021), (0, z + 0.0022)], seg=20, center=(x, y), coll=coll))
-    # パイプを受ける鋳物: 板の上で前後に長い台から、丸い受け口へ細くなる
-    foot = slab_xz('thb_foot', rounded([(-0.021, 0.004), (0.021, 0.004), (0.017, 0.016), (-0.017, 0.016)], 0.004), -0.045, 0.045, coll, bevel=0.002)
-    chrome.append(foot)
-    chrome.append(S.lathe('thb_post', [(0, 0.010), (0.024, 0.010), (0.0235, 0.016), (0.019, 0.030), (0.0168, 0.046),
-                                       (0.0175, 0.050), (0.0190, 0.052), (0.0190, TH_BASE_TOP - 0.002), (0.0178, TH_BASE_TOP), (0, TH_BASE_TOP)], seg=48, coll=coll))
-    for s in (1, -1):
-        rib = slab_xz('thb_rib', [(-0.0025, 0.012), (0.0025, 0.012), (0.0025, 0.016), (0.0018, 0.042), (-0.0018, 0.042), (-0.0025, 0.016)],
-                      0.0, s * 0.040, coll, bevel=0.0006)
-        chrome.append(rib)
-    # 受け口の割り溝と締めるボルト（奏者と反対側 = Blender -Y）
-    chrome.append(obox('thb_ears', (0, -0.021, 0.071), (0.014, 0.012, 0.024), bevel=0.0025, coll=coll))
-    chrome += square_bolt('thb_bolt', (0.007, -0.022, 0.071), (1, 0, 0), coll, shank=0.009)
+    W2, RAIL = 0.0245, 0.012       # レールの半幅、側壁の高さ
+    Y0, Y1 = -0.032, 0.118         # レールの範囲（+Y = 奏者側）
+
+    def arc_pts(r, w, n=17):
+        return [(-w + 2 * w * i / (n - 1), math.sqrt(r * r - (-w + 2 * w * i / (n - 1)) ** 2) - KICK_R) for i in range(n)]
+    # 床板（胴に沿って反る）と下のゴム
+    floor_out = arc_pts(KICK_R + 0.0035, W2)
+    floor_in = arc_pts(KICK_R + 0.0008, W2)
+    chrome.append(slab_xz('thb_floor', floor_out + list(reversed(floor_in)), Y0, Y1, coll, bevel=0.0008))
+    g_out = arc_pts(KICK_R + 0.0008, W2 + 0.001)
+    g_in = arc_pts(KICK_R - 0.0004, W2 + 0.001)
+    rubber.append(slab_xz('thb_gasket', g_out + list(reversed(g_in)), Y0 - 0.001, Y1 + 0.001, coll))
+    # 両側の壁（上端は外へ丸く巻く）
+    for sx in (1, -1):
+        z0 = math.sqrt(KICK_R ** 2 - W2 ** 2) - KICK_R
+        wall = rounded([(sx * (W2 - 0.0042), z0), (sx * W2, z0), (sx * (W2 + 0.0012), z0 + RAIL - 0.002), (sx * (W2 - 0.0018), z0 + RAIL),
+                        (sx * (W2 - 0.0042), z0 + RAIL - 0.003)], 0.0016)
+        if sx < 0:
+            wall = list(reversed(wall))
+        chrome.append(slab_xz('thb_wall', wall, Y0, Y1, coll, bevel=0.0006))
+    # 奏者側の丸い端（平面で半円）と、奥の端の当て
+    end = S.cylinder('thb_end', (0, Y1, 0.0045), W2, 0.009, axis='Z', seg=48, coll=coll, bevel=0.0025)
+    cut = S.box('thb_endcut', (0, Y1 - W2, 0.0045), (2 * W2 + 0.01, 2 * W2, 0.03), coll=coll)
+    S.boolean(end, cut)
+    chrome.append(end)
+    chrome.append(S.box('thb_back', (0, Y0 + 0.003, 0.006), (2 * W2, 0.006, 0.011), bevel=0.0018, coll=coll))
+    # 床の中の溝（足を留めるボルトが通る）
+    black.append(S.box('thb_slot', (0, (Y0 + Y1) / 2 + 0.01, 0.0036), (0.010, (Y1 - Y0) * 0.62, 0.0008), coll=coll))
+    # 丸い足とラッパ形の柱、上の締め具（+X にボルト、-X に T 字のつまみ）
+    chrome.append(S.lathe('thb_post', [(0, 0.004), (0.0235, 0.004), (0.0240, 0.0085), (0.0200, 0.0115), (0.0150, 0.022), (0.0122, 0.040),
+                                       (0.0112, 0.060), (0.0118, 0.072), (0.0140, 0.082), (0.0175, 0.088), (0.0175, TH_BASE_TOP - 0.002),
+                                       (0.0165, TH_BASE_TOP), (0, TH_BASE_TOP)], seg=56, coll=coll))
+    chrome.append(obox('thb_clamp', (0, 0, TH_BASE_TOP - 0.016), (0.042, 0.030, 0.028), bevel=0.006, coll=coll))
+    chrome += square_bolt('thb_bolt', (0.021, 0, TH_BASE_TOP - 0.016), (1, 0, 0), coll, shank=0.008)
+    chrome.append(rod('thb_tbar', (-0.021, 0, TH_BASE_TOP - 0.012), (-0.040, 0, TH_BASE_TOP - 0.012), 0.0032, coll, seg=16))
+    chrome.append(rod('thb_tcross', (-0.041, -0.014, TH_BASE_TOP - 0.012), (-0.041, 0.014, TH_BASE_TOP - 0.012), 0.0034, coll, seg=16))
+    # 足をレールに留めるボルト
+    chrome += square_bolt('thb_footbolt', (0, 0.024, 0.008), (0, 1, 0.25), coll, shank=0.010, head=0.0068)
     return finish('th_base', {'chrome': chrome, 'rubber': rubber, 'black': black})
 
 
 def build_th_head(coll):
+    """DW 9900BD の上の締め具（写真で確認: 平たい鋳物の中央の丸い胴と、左右の玉の受け。各受けの上に蝶ナット、下に黒い当て）"""
     chrome, black = [], []
-    # 玉の受け（球）。+X に L アームの出る穴
-    sock = sphere('thh_socket', (0, 0, 0), 0.0235, coll, seg=40)
-    cut = S.cylinder('thh_cut', (0.03, 0, 0), 0.0125, 0.04, axis='X', seg=40, coll=coll)
-    S.boolean(sock, cut)
-    chrome.append(sock)
-    # 受けの合わせ目（上下 2 つ割り）
-    chrome.append(S.cylinder('thh_seam', (0, 0, 0), 0.0240, 0.0035, axis='Z', seg=48, coll=coll, bevel=0.0008))
-    chrome.append(sphere('thh_ball', (0, 0, 0), 0.0172, coll, seg=32))
-    # 穴の縁
-    ring = S.lathe('thh_rim', [(0.0125, -0.001), (0.0150, -0.001), (0.0150, 0.001), (0.0125, 0.001)], seg=40, closed=True, coll=coll)
-    chrome.append(xf(ring, Matrix.Translation((0.0205, 0, 0)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))
-    # 首と、パイプを受ける筒
-    chrome.append(S.lathe('thh_collar', [(0, TH_HEAD_COLLAR_Z), (0.0168, TH_HEAD_COLLAR_Z), (0.0175, TH_HEAD_COLLAR_Z + 0.002),
-                                         (0.0175, -0.032), (0.0135, -0.024), (0.0115, -0.018), (0, -0.012)], seg=48, coll=coll))
-    chrome.append(S.cylinder('thh_slit', (-0.012, 0, -0.050), 0.0035, 0.030, axis='Z', seg=12, coll=coll))
-    chrome.append(obox('thh_ears', (-0.0185, 0, -0.050), (0.012, 0.014, 0.020), bevel=0.0025, coll=coll))
-    chrome += square_bolt('thh_bolt', (-0.022, -0.007, -0.050), (0, -1, 0), coll, shank=0.008)
-    # 玉を締めるボルト（後ろ）
-    chrome.append(obox('thh_boss', (-0.022, 0, 0), (0.010, 0.016, 0.016), bevel=0.003, coll=coll))
-    chrome += square_bolt('thh_ballbolt', (-0.027, 0, 0), (-1, 0, 0), coll, shank=0.010, head=0.0085)
+    hb = TH_HEAD_BALL_X
+    # 中央の丸い胴（上面に同心の段。ロゴは入れない）
+    chrome.append(S.lathe('thh_body', [(0, -0.013), (0.030, -0.013), (0.033, -0.009), (0.033, 0.006), (0.030, 0.010), (0.024, 0.011),
+                                       (0.023, 0.0125), (0.012, 0.0125), (0.011, 0.0135), (0, 0.0135)], seg=64, coll=coll))
+    for sx in (1, -1):
+        cx = sx * hb
+        # 胴と受けをつなぐ腕
+        chrome.append(obox('thh_bridge', (sx * hb * 0.55, 0, -0.002), (hb * 0.6, 0.030, 0.020), bevel=0.005, coll=coll))
+        # 玉の受け（縦の丸い筒）と、上から見える玉
+        chrome.append(S.lathe('thh_cup', [(0, -0.018), (0.0215, -0.018), (0.0235, -0.014), (0.0235, 0.010), (0.0205, 0.014),
+                                          (0.0150, 0.0145), (0.0130, 0.0125), (0, 0.0125)], seg=56, center=(cx, 0), coll=coll))
+        chrome.append(sphere('thh_ball', (cx, 0, 0.0035), 0.0125, coll, seg=32))
+        ring = S.lathe('thh_ring', [(0.0160, 0.0138), (0.0176, 0.0138), (0.0176, 0.0152), (0.0160, 0.0152)], seg=48, closed=True, center=(cx, 0), coll=coll)
+        chrome.append(ring)
+        # 下の黒い当て（玉を締める樹脂）
+        black.append(S.box('thh_pad', (cx, 0, -0.021), (0.034, 0.030, 0.007), bevel=0.0015, coll=coll))
+        # 締める蝶ナット（受けの奥寄りの上）
+        chrome.append(rod('thh_stud', (cx - sx * 0.012, -0.016, 0.010), (cx - sx * 0.012, -0.016, 0.026), 0.0028, coll, seg=12))
+        wing = slab_xz('thh_wing', rounded([(-0.004, 0.0), (0.004, 0.0), (0.016, 0.010), (0.012, 0.013), (-0.012, 0.013), (-0.016, 0.010)], 0.0025),
+                       -0.0022, 0.0022, coll, bevel=0.0007)
+        wing.data.transform(Matrix.Translation((cx - sx * 0.012, -0.016, 0.019)) @ Matrix())
+        chrome.append(wing)
+        # 横から L アームが出る口
+        mouth = S.cylinder('thh_mouth', (cx + sx * 0.0225, 0, 0), 0.0105, 0.006, axis='X', seg=32, coll=coll, bevel=0.0012)
+        chrome.append(mouth)
+    # 下のパイプを受ける筒（ドラムキーのボルトと、奏者側へ出る T 字のつまみ）
+    chrome.append(S.lathe('thh_collar', [(0, TH_HEAD_COLLAR_Z), (0.0168, TH_HEAD_COLLAR_Z), (0.0176, TH_HEAD_COLLAR_Z + 0.002),
+                                         (0.0176, -0.020), (0.0210, -0.014), (0, -0.012)], seg=48, coll=coll))
+    chrome.append(obox('thh_ears', (0.0185, 0, -0.040), (0.012, 0.016, 0.020), bevel=0.0025, coll=coll))
+    chrome += square_bolt('thh_bolt', (0.023, 0, -0.040), (1, 0, 0), coll, shank=0.008)
+    chrome.append(rod('thh_tbar', (0, 0.017, -0.032), (0, 0.042, -0.032), 0.003, coll, seg=16))
+    chrome.append(rod('thh_tcross', (-0.012, 0.043, -0.032), (0.012, 0.043, -0.032), 0.0032, coll, seg=16))
     return finish('th_head', {'chrome': chrome, 'black': black})
+
+
+def build_th_flute(coll):
+    """L アームの長い側の先（写真で確認: 縦の細かい溝が 2 段、間と先に細い帯、先は丸い）。原点 = 長い側の先端、-Z へ伸びる"""
+    chrome = []
+    r = 0.00635
+    for z0, z1 in ((-0.012, -0.050), (-0.055, -0.095)):
+        fl = S.star_prism('thf_flute', (0, 0, (z0 + z1) / 2), r, r - 0.00045, 30, abs(z1 - z0), coll=coll)
+        chrome.append(fl)
+    for z0, z1 in ((0.0, -0.012), (-0.050, -0.055), (-0.095, -0.100)):
+        chrome.append(S.cylinder('thf_band', (0, 0, (z0 + z1) / 2), r, abs(z1 - z0), seg=32, coll=coll))
+    chrome.append(sphere('thf_tip', (0, 0, 0.0), r, coll, seg=24))
+    return finish('th_flute', {'chrome': chrome})
 
 
 # ───────────────────────── フロアタムの脚 ─────────────────────────
@@ -415,15 +452,26 @@ def preview(objs, coll):
     S.smooth(tube)
     # タムホルダー（右）
     base = Vector((0.45, 0.0, -0.32))
-    for k in ('chrome', 'rubber'):
-        copy(f'th_base_{k}', Matrix.Translation(base))
-    head = base + Vector((0, 0, 0.20))
-    for k in ('chrome',):
-        copy(f'th_head_{k}', Matrix.Translation(head) @ Matrix.Rotation(math.radians(-20), 4, 'Z'))
+    for k in ('chrome', 'rubber', 'black'):
+        if f'th_base_{k}' in by:
+            copy(f'th_base_{k}', Matrix.Translation(base))
+    head = base + Vector((0, 0, TH_BASE_TOP + 0.04 - TH_HEAD_COLLAR_Z))
+    for k in ('chrome', 'black'):
+        copy(f'th_head_{k}', Matrix.Translation(head))
     t2 = rod('pv_tube2', base + Vector((0, 0, TH_BASE_TOP - 0.004)), head + Vector((0, 0, TH_HEAD_COLLAR_Z + 0.004)), 0.0111, coll, seg=32)
     S.set_mat(t2, MATS['chrome'])
     S.smooth(t2)
-    kick = S.cylinder('pv_kick', base + Vector((0, 0, -KICK_R)), KICK_R, 0.30, axis='Y', seg=128, coll=coll)
+    for sx in (1, -1):
+        c = head + Vector((sx * TH_HEAD_BALL_X, 0, 0))
+        bend = c + Vector((sx * 0.085, 0, 0))
+        top = bend + Vector((0, 0, 0.21))
+        arm = rod('pv_arm', c, bend, 0.00635, coll, seg=24)
+        leg = rod('pv_leg2', bend, top - Vector((0, 0, 0.1)), 0.00635, coll, seg=24)
+        for o in (arm, leg):
+            S.set_mat(o, MATS['chrome'])
+            S.smooth(o)
+        copy('th_flute_chrome', Matrix.Translation(top))
+    kick = S.cylinder('pv_kick', base + Vector((0, 0, -KICK_R)), KICK_R, 0.40, axis='Y', seg=128, coll=coll)
     S.set_mat(kick, S.pbr('pv_lacquer2', (0.30, 0.05, 0.04), metal=0.0, rough=0.2, coat=1.0))
     S.smooth(kick, 30)
     # フロアタムの脚の先（左）
@@ -445,7 +493,7 @@ def main():
     bpy.context.scene.world = bpy.data.worlds.new('bake')
     mats()
     work = S.collection('work')
-    objs = build_hub(work) + build_tilter(work) + build_arm(work) + build_tip(work) + build_th_base(work) + build_th_head(work) + build_ft_tip(work) + build_ft_lock(work) + build_ft_bracket(work)
+    objs = build_hub(work) + build_tilter(work) + build_arm(work) + build_tip(work) + build_th_base(work) + build_th_head(work) + build_th_flute(work) + build_ft_tip(work) + build_ft_lock(work) + build_ft_bracket(work)
     for o in objs:
         print(f'  {o.name}: {len(o.data.polygons)} faces')
     if DO_EXPORT:
@@ -454,9 +502,13 @@ def main():
         floor_z = preview(objs, work)
         S.studio(work)
         bpy.data.objects['floor'].location.z = floor_z + S.D + 0.0105
+        if '--tom' in ARGS:
+            S.render('holder_tom', (0.78, -0.55, 0.06), (0.45, 0.0, -0.13), 45, res=(1200, 900), samples=128)
+            S.render('holder_tom_top', (0.52, -0.22, 0.05), (0.45, 0.0, -0.09), 50, res=(1200, 900), samples=128)
+            return
         S.render('holder_basket', (0.30, -0.42, -0.02), (0.0, 0.0, 0.05), 40, res=(1200, 900), samples=128)
         S.render('holder_basket_low', (0.10, -0.38, -0.20), (0.0, 0.0, 0.0), 45, res=(1200, 900), samples=128)
-        S.render('holder_tom', (0.70, -0.40, -0.05), (0.45, 0.0, -0.20), 45, res=(1200, 900), samples=128)
+        S.render('holder_tom', (0.78, -0.55, 0.06), (0.45, 0.0, -0.13), 45, res=(1200, 900), samples=128)
         S.render('holder_floor_tip', (-0.25, -0.30, -0.28), (-0.40, 0.0, -0.34), 55, res=(1200, 900), samples=128)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(S.BUILD, 'holder_dw.blend'))
 

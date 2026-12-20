@@ -6,7 +6,8 @@ import { tomArmAttach } from './build/makers';
 import { Bag, ball, cyl, disposeTree, ringM, rod, v } from './build/geo';
 import { HOLDER_GLB } from './build/parts';
 import { boomStand, clampJoint, memoryLock, hihatBaseY, pedal, tripod } from './build/hardware';
-import { floorLeg, snareStand, tomHolder } from './build/holders';
+import { floorLeg, kickTomHolder, snareStand, type MountedTom } from './build/holders';
+import { hasPart } from './build/parts';
 import { rubberMaterial, standMaterial } from './build/materials';
 
 const RAD = Math.PI / 180;
@@ -28,21 +29,30 @@ const _c = new THREE.Vector3();
 export class KitView {
   readonly group = new THREE.Group();
   private nodes = new Map<string, Node>();
+  // バスドラムに載せるタムホルダー（バスドラムの id ごと）。載せるタムが変わるたびに組み直す
+  private holders = new Map<string, THREE.Group>();
 
   constructor(public kit: Kit) {}
 
   rebuildAll() {
-    for (const id of [...this.nodes.keys()]) this.remove(id);
+    for (const id of [...this.nodes.keys()]) this.removeNode(id);
     for (const item of this.kit.items) this.build(item);
+    this.rebuildHolders();
   }
 
   rebuildItem(id: string) {
     const item = this.kit.items.find((i) => i.id === id);
-    this.remove(id);
+    this.removeNode(id);
     if (item) this.build(item);
+    this.rebuildHolders();
   }
 
   remove(id: string) {
+    this.removeNode(id);
+    this.rebuildHolders();
+  }
+
+  private removeNode(id: string) {
     const node = this.nodes.get(id);
     if (!node) return;
     for (const g of [node.root, node.stand]) {
@@ -50,6 +60,36 @@ export class KitView {
       this.group.remove(g);
     }
     this.nodes.delete(id);
+  }
+
+  /** バスドラムのタムホルダー（柱・上の締め具・L アーム）を、載っているタムに合わせて組み直す */
+  private rebuildHolders() {
+    for (const g of this.holders.values()) {
+      disposeTree(g);
+      this.group.remove(g);
+    }
+    this.holders.clear();
+    for (const kick of this.kit.items) {
+      if (kick.type !== 'drum' || kick.kind !== 'kick') continue;
+      const toms: MountedTom[] = [];
+      for (const tom of kickToms(this.kit, kick)) {
+        const node = this.nodes.get(tom.id);
+        if (!node) continue;
+        const at = tomArmAttach(this.kit, (tom.diameter * INCH) / 2);
+        toms.push({
+          attach: v(0, at.y, at.z).applyMatrix4(node.tilt.matrixWorld),
+          up: v(0, 1, 0).transformDirection(node.tilt.matrixWorld),
+        });
+      }
+      const bag = new Bag();
+      const kr = (kick.diameter * INCH) / 2;
+      if (!kickTomHolder(bag, kick.x, kick.z, kr, kick.depth * INCH, kr + KICK_LIFT, toms)) continue;
+      const g = new THREE.Group();
+      g.userData.itemId = kick.id;
+      bag.flush(g);
+      this.group.add(g);
+      this.holders.set(kick.id, g);
+    }
   }
 
   /** カメラから遠い小物を隠す（毎フレーム呼ぶ） */
@@ -252,11 +292,11 @@ export class KitView {
       const attach = bodyW(0, at.y, at.z);
       const kick = kickMountFor(this.kit, item);
       if (kick) {
-        // バスドラムのタムホルダーから生やす
+        // バスドラムのタムホルダーから生やす（Blender の部品があれば、柱と L アームは rebuildHolders が作る）
         const kr = (kick.diameter * INCH) / 2;
-        const up = v(0, 1, 0).transformDirection(node.tilt.matrixWorld);
-        const out = attach.clone().sub(bodyW(0, at.y, 0)).setY(0).normalize();
-        if (tomHolder(bag, kick.x, kick.z, kr, kick.depth * INCH, kr + KICK_LIFT, attach, up, out)) {
+        if (hasPart('th_head_chrome')) {
+          // ホルダーに載るのは 2 つまで。3 つ目からは単独スタンド
+          if (!kickToms(this.kit, kick).some((t) => t.id === item.id)) boomStand(bag, standFoot(attach, 0.3), attach, yaw);
           bag.flush(node.stand);
           return;
         }
@@ -311,6 +351,12 @@ export function kickMountFor(kit: Kit, tom: DrumItem): DrumItem | null {
     }
   }
   return best;
+}
+
+/** バスドラムのダブルタムホルダーに載せるタム（近い順に 2 つまで）。残りは単独スタンドになる */
+export function kickToms(kit: Kit, kick: DrumItem): DrumItem[] {
+  const list = kit.items.filter((i): i is DrumItem => i.type === 'drum' && i.kind === 'tom' && kickMountFor(kit, i)?.id === kick.id);
+  return list.sort((a, b) => Math.hypot(a.x - kick.x, a.z - kick.z) - Math.hypot(b.x - kick.x, b.z - kick.z)).slice(0, 2);
 }
 
 /** 奏者から見て外側へ dist だけ離れた床上の点（スタンドの足元） */

@@ -90,42 +90,53 @@ export function snareStand(bag: Bag, kit: Kit, body: THREE.Matrix4, rootRot: THR
   return true;
 }
 
+/** バスドラムに載せるタムの L アームの差し口（ワールド）と、タムの胴の軸（上向き） */
+export interface MountedTom {
+  attach: THREE.Vector3;
+  up: THREE.Vector3;
+}
+
 /**
- * バスドラムに載せるタムホルダー。kickX・kickZ・kr・kd = バスドラムの中心・半径・奥行き、cy = 中心の高さ、
- * attach = タムのブラケットの口（ワールド）、up = タムの胴の軸（ワールド、上向き）、out = タムの中心からブラケットへの水平方向。
- * 台はブラケットの少し外側の下（胴の上に載る範囲）に置き、パイプの上の玉の締め具から L アームの短い側が
- * タムの方へ出て、長い側がタムの軸に沿ってブラケットへ入る。
+ * バスドラムに載せるダブルタムホルダー（DW 9900BD の販売写真を手本）。kickX・kickZ・kr・kd = バスドラムの中心・半径・奥行き、
+ * cy = 中心の高さ、toms = 載せるタム（2 つまで。x の小さい方が左の玉）。
+ * 胴の上の溝形のレールに柱が 1 本立ち、パイプの上の締め具の左右の玉から L アームの短い側が横へ出て、
+ * 長い側がタムの軸に沿ってブラケットへ入る。
  */
-export function tomHolder(bag: Bag, kickX: number, kickZ: number, kr: number, kd: number, cy: number,
-  attach: THREE.Vector3, up: THREE.Vector3, out: THREE.Vector3) {
-  if (!hasPart('th_base_chrome') || !hasPart('th_head_chrome')) return false;
+export function kickTomHolder(bag: Bag, kickX: number, kickZ: number, kr: number, kd: number, cy: number, toms: MountedTom[]) {
+  if (!hasPart('th_base_chrome') || !hasPart('th_head_chrome') || toms.length === 0) return false;
   const chrome = standMaterial();
-  const want = attach.clone().addScaledVector(out, 0.07);
-  const lx = Math.max(-0.07, Math.min(0.07, want.x - kickX));
-  const lz = Math.max(-kd / 2 + 0.06, Math.min(kd / 2 - 0.06, want.z - kickZ));
-  const th = Math.asin(lx / kr);
-  const col = v(Math.sin(th), Math.cos(th), 0); // パイプの軸（胴の表面に垂直）
-  const basePos = v(kickX + kr * Math.sin(th), cy + kr * Math.cos(th), kickZ + lz);
-  const tilt = new THREE.Matrix4().makeRotationZ(-th);
-  addAll(bag, 'th_base', new THREE.Matrix4().makeTranslation(basePos.x, basePos.y, basePos.z).multiply(tilt));
-  const b0 = basePos.clone().addScaledVector(col, H.thBaseTop);
-  // 玉の高さ: L アームの長い側が 12cm ほどになる所（パイプは見えて 3〜25cm）
-  const minH = -H.thHeadCollar + 0.014;
-  const h = Math.max(minH, Math.min(0.32, (attach.y - 0.12 - b0.y) / col.y));
-  const C = b0.clone().addScaledVector(col, h);
-  bag.add(chrome, rod(b0.clone().addScaledVector(col, -0.004), C.clone().addScaledVector(col, H.thHeadCollar + 0.004), TUBE_R, 20));
-  memoryLock(bag, b0.clone().addScaledVector(col, 0.022), TUBE_R, Math.PI / 2);
-  // L アーム: 長い側 = タムの軸、短い側 = それに直交（L の角は 90°）
-  const u = up.clone().normalize();
-  const ll = Math.max(0.04, attach.clone().sub(C).dot(u));
-  const B = attach.clone().addScaledVector(u, -ll);
-  const sv = B.clone().sub(C);
-  const sh = sv.lengthSq() > 1e-6 ? sv.clone().normalize() : v(1, 0, 0);
-  const psi = Math.atan2(-sh.z, sh.x);
-  addAll(bag, 'th_head', new THREE.Matrix4().makeTranslation(C.x, C.y, C.z).multiply(tilt).multiply(new THREE.Matrix4().makeRotationY(psi)));
-  const start = C.clone().addScaledVector(sh, -0.012);
-  const end = attach.clone().addScaledVector(u, 0.03);
-  bag.add(chrome, bentTube([start, B, end], L_ARM_R, 0.022));
+  // 柱の位置: ブラケットの奥行きの平均の近く。レールが胴の上（フープの内側）に収まる範囲
+  const meanZ = toms.reduce((t, m) => t + m.attach.z, 0) / toms.length;
+  const zMin = kickZ - kd / 2 + 0.03 + H.thTrack[1];
+  const zMax = kickZ + kd / 2 - 0.03 + H.thTrack[0];
+  const bz = zMin < zMax ? Math.max(zMin, Math.min(zMax, meanZ)) : kickZ;
+  const top = cy + kr;
+  addAll(bag, 'th_base', new THREE.Matrix4().makeTranslation(kickX, top, bz));
+  // 上の締め具の高さ: 一番低いブラケットより 13cm ほど下。柱の上に最低 2cm のパイプ
+  const lowest = Math.min(...toms.map((m) => m.attach.y));
+  const hy = Math.max(top + H.thBaseTop + 0.02 - H.thHeadCollar, Math.min(top + 0.45, lowest - 0.13));
+  const head = v(kickX, hy, bz);
+  addAll(bag, 'th_head', new THREE.Matrix4().makeTranslation(head.x, head.y, head.z));
+  bag.add(chrome, rod(v(kickX, top + H.thBaseTop - 0.004, bz), v(kickX, hy + H.thHeadCollar + 0.004, bz), TUBE_R, 20));
+  memoryLock(bag, v(kickX, top + H.thBaseTop + 0.01, bz), TUBE_R, Math.PI / 2);
+  const sorted = toms.slice().sort((a, b) => a.attach.x - b.attach.x);
+  sorted.forEach((m, i) => {
+    const side = sorted.length === 1 ? (m.attach.x >= kickX ? 1 : -1) : i === 0 ? -1 : 1;
+    const C = head.clone().add(v(side * H.thHeadBallX, 0, 0));
+    const u = m.up.clone().normalize();
+    const ll = Math.max(0.06, m.attach.clone().sub(C).dot(u));
+    const B = m.attach.clone().addScaledVector(u, -ll);
+    const sv = B.clone().sub(C);
+    const sh = sv.lengthSq() > 1e-6 ? sv.clone().normalize() : v(side, 0, 0);
+    const tip = m.attach.clone().addScaledVector(u, 0.03);
+    const fluteEnd = tip.clone().addScaledVector(u, -H.thFlute + 0.002);
+    const end = fluteEnd.clone().sub(B).dot(u) > 0.03 ? fluteEnd : tip;
+    bag.add(chrome, bentTube([C.clone().addScaledVector(sh, -0.008), B, end], L_ARM_R, 0.02));
+    if (hasPart('th_flute_chrome')) {
+      const q = new THREE.Quaternion().setFromUnitVectors(v(0, 1, 0), u);
+      addAll(bag, 'th_flute', new THREE.Matrix4().compose(tip, q, v(1, 1, 1)));
+    }
+  });
   return true;
 }
 
