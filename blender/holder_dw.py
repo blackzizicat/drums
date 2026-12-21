@@ -23,6 +23,8 @@
   th_head_*    タムホルダーの上の締め具。原点 = 左右の玉の中心を結ぶ線の中点、玉は X = ±TH_HEAD_BALL_X。
                L アームは玉から横（±X）へ出る。下にパイプを受ける筒（下端 TH_HEAD_COLLAR_Z）
   th_flute_*   L アームの長い側の先の溝（2 段）。原点 = 先端、-Z へ 0.1m
+  tb12_*       DW Collector's のタムのブラケット（STM の帯から吊る）。原点 = アームの差し口（下端）の中心、+X = 胴から外向き、
+               Z = 胴の軸（打面側が上）。差し口の軸は胴の表面から外へ TB12_BORE、上端は Z = TB12_H
   ft_tip_*     フロアタムの脚の先のゴム。原点 = 床。脚の棒は高さ FT_TIP_TOP まで差し込む
   ft_lock_*    フロアタムの脚のメモリーロック。原点 = 中心、Z = 脚の軸、+X に締めるボルト
   ft_bracket_* フロアタムの脚を受けるブラケット。原点 = 胴の表面、+X = 外向き、Z = 胴の軸。脚の穴の軸は +X へ FT_BRACKET_LEG、
@@ -55,6 +57,8 @@ TIP_PIN = (-0.004, -0.015)
 TH_BASE_TOP = 0.128
 TH_HEAD_COLLAR_Z = -0.056
 TH_HEAD_BALL_X = 0.047
+TB12_BORE = 0.024          # 胴の表面から差し口の軸まで（Three.js 側は R + 0.043 - 0.003 ≒ これ + 胴の厚み分）
+TB12_H = 0.064
 FT_TIP_TOP = 0.030
 FT_BRACKET_LEG = 0.033
 FT_BRACKET_HALF = 0.020
@@ -342,6 +346,45 @@ def build_th_flute(coll):
     return finish('th_flute', {'chrome': chrome})
 
 
+def build_tb12(coll):
+    """DW Collector's のタムのブラケット（2012 年以降。DW 公式の部品写真を手本）: 縦長の楕円の鋳物、
+    アームを下から受ける太い筒、横に大きな蝶ボルト、後ろに黒いゴム"""
+    chrome, black, rubber = [], [], []
+    H = TB12_H
+    back = -TB12_BORE + 0.004    # 鋳物の背の面（胴側）
+    # 楕円の台（胴側に面する）
+    n = 40
+    outline = [(0.020 * math.cos(math.tau * i / n), H / 2 + (H / 2) * math.sin(math.tau * i / n)) for i in range(n)]
+    plate = slab_xz('tb_plate', outline, back, back + 0.007, coll, bevel=0.0025, seg=3)
+    plate.data.transform(Matrix.Rotation(math.pi / 2, 4, 'Z') @ Matrix.Translation((0, 0, 0)))
+    # slab_xz の輪郭は XZ、押し出しは Y。Z 回転で輪郭が YZ、押し出しが -X になるので、X を戻す
+    plate.data.transform(Matrix.Scale(-1, 4, (1, 0, 0)))
+    for poly in plate.data.polygons:
+        poly.flip()
+    chrome.append(plate)
+    # 胴とのあいだの黒いゴム
+    gl = [(0.0215 * math.cos(math.tau * i / n), H / 2 + (H / 2 + 0.0015) * math.sin(math.tau * i / n)) for i in range(n)]
+    gk = slab_xz('tb_gasket', gl, back - 0.0012, back, coll)
+    gk.data.transform(Matrix.Rotation(math.pi / 2, 4, 'Z'))
+    gk.data.transform(Matrix.Scale(-1, 4, (1, 0, 0)))
+    for poly in gk.data.polygons:
+        poly.flip()
+    rubber.append(gk)
+    # 台から差し口の筒へつながる首と、筒（上は丸い）
+    chrome.append(obox('tb_neck', ((back + 0.004) / 2, 0, H * 0.48), (abs(back) + 0.002, 0.020, H * 0.80), bevel=0.005, coll=coll))
+    chrome.append(S.lathe('tb_boss', [(0, 0.0), (0.0105, 0.0), (0.0125, 0.0025), (0.0125, H * 0.80), (0.0105, H * 0.86), (0.006, H * 0.88), (0, H * 0.88)], seg=48, coll=coll))
+    black.append(S.cylinder('tb_bore', (0, 0, -0.0004), 0.0068, 0.0012, axis='Z', seg=32, coll=coll))
+    # 横の蝶ボルト（+Y）
+    chrome.append(S.cylinder('tb_wboss', (0, 0.0135, H * 0.55), 0.0065, 0.006, axis='Y', seg=24, coll=coll, bevel=0.001))
+    chrome.append(rod('tb_wshank', (0, 0.016, H * 0.55), (0, 0.024, H * 0.55), 0.003, coll, seg=12))
+    wing = slab_xz('tb_wing', rounded([(-0.004, -0.006), (0.004, -0.006), (0.018, 0.006), (0.016, 0.011), (-0.016, 0.011), (-0.018, 0.006)], 0.003),
+                   -0.0025, 0.0025, coll, bevel=0.0008)
+    # 輪郭は XZ（羽根は X 方向に広がり、上へ立つ）。Y の位置へ移す
+    wing.data.transform(Matrix.Translation((0, 0.028, H * 0.55 - 0.002)))
+    chrome.append(wing)
+    return finish('tb12', {'chrome': chrome, 'black': black, 'rubber': rubber})
+
+
 # ───────────────────────── フロアタムの脚 ─────────────────────────
 
 def build_ft_tip(coll):
@@ -471,6 +514,8 @@ def preview(objs, coll):
             S.set_mat(o, MATS['chrome'])
             S.smooth(o)
         copy('th_flute_chrome', Matrix.Translation(top))
+        for k in ('chrome', 'black', 'rubber'):
+            copy(f'tb12_{k}', Matrix.Translation(top - Vector((0, 0, 0.03))) @ Matrix.Rotation(math.pi if sx < 0 else 0, 4, 'Z'))
     kick = S.cylinder('pv_kick', base + Vector((0, 0, -KICK_R)), KICK_R, 0.40, axis='Y', seg=128, coll=coll)
     S.set_mat(kick, S.pbr('pv_lacquer2', (0.30, 0.05, 0.04), metal=0.0, rough=0.2, coat=1.0))
     S.smooth(kick, 30)
@@ -493,7 +538,7 @@ def main():
     bpy.context.scene.world = bpy.data.worlds.new('bake')
     mats()
     work = S.collection('work')
-    objs = build_hub(work) + build_tilter(work) + build_arm(work) + build_tip(work) + build_th_base(work) + build_th_head(work) + build_th_flute(work) + build_ft_tip(work) + build_ft_lock(work) + build_ft_bracket(work)
+    objs = build_hub(work) + build_tilter(work) + build_arm(work) + build_tip(work) + build_th_base(work) + build_th_head(work) + build_th_flute(work) + build_tb12(work) + build_ft_tip(work) + build_ft_lock(work) + build_ft_bracket(work)
     for o in objs:
         print(f'  {o.name}: {len(o.data.polygons)} faces')
     if DO_EXPORT:

@@ -1,3 +1,4 @@
+import { HOLDER_GLB, hasPart } from './parts';
 import type { DrumKind, Kit, Maker } from '../model';
 
 /**
@@ -86,7 +87,8 @@ export function makerSpec(kit: Kit): MakerSpec {
 /** タムアームを差す位置（ドラム本体の座標）。-Y が胴の奥、+Z が奏者と反対側 */
 export function tomArmAttach(kit: Kit, R: number): { y: number; z: number } {
   switch (makerSpec(kit).mount) {
-    case 'band': return { y: -0.058, z: R + 0.043 };
+    // band（DW STM）: Blender のブラケット（tb12）は帯の下に吊るので、差し口はさらに下。上端 = 帯の下面
+    case 'band': return hasPart('tb12_chrome') ? { y: -0.026 - 0.0026 - HOLDER_GLB.tb12H, z: R + 0.040 } : { y: -0.058, z: R + 0.043 };
     case 'ring': return { y: -0.06, z: R + 0.05 };
     case 'shell': return { y: -0.07, z: R + 0.04 };
     case 'hoop': return { y: -0.045, z: R + 0.05 };

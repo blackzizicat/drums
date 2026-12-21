@@ -135,6 +135,8 @@ export function kickTomHolder(bag: Bag, kickX: number, kickZ: number, kr: number
     if (hasPart('th_flute_chrome')) {
       const q = new THREE.Quaternion().setFromUnitVectors(v(0, 1, 0), u);
       addAll(bag, 'th_flute', new THREE.Matrix4().compose(tip, q, v(1, 1, 1)));
+      // ブラケットの口のすぐ下のメモリーロック（脚のものと同じ 1/2" 用）
+      if (hasPart('ft_lock_chrome')) addAll(bag, 'ft_lock', new THREE.Matrix4().compose(m.attach.clone().addScaledVector(u, -0.0075), q, v(1, 1, 1)));
     }
   });
   return true;

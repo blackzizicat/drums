@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { INCH, type DrumItem, type DrumKind, type Kit } from '../model';
 import { Bag, plank, ringM, v } from './geo';
 import { makerSpec, tomArmAttach, type LugStyle } from './makers';
+import { tomMountAngle } from './mount';
 import { lugParts } from './lugs';
 import { KICK_GLB, SNARE_GLB, hasPart, hasParts, partGeometry, partMaterial } from './parts';
 import {
@@ -565,7 +566,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     }
   }
   if (item.kind === 'tom') {
-    const c = -Math.PI / 2; // 奏者と反対側 = ローカル +Z
+    // ブラケットの向き: バスドラムに載るタムはホルダーの方を向いたラグの間、ほかは奏者と反対側（ローカル +Z）
+    const c = tomMountAngle(kit, item, n);
     const span = (Math.PI * 2) / n;
     const at = tomArmAttach(kit, R);
     // タムアームを差すブラケット（メモリーロック付き）と、アームが入る口
@@ -578,7 +580,42 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         bag.add(metal, wing, ringM(c, at.z - 0.011, at.y + 0.034));
       });
     };
-    if (spec.mount === 'band') {
+    if (spec.mount === 'band' && hasPart('tb12_chrome')) {
+      // DW STM（サスペンション・タムマウント、DW 公式の写真を手本）: 打面のフープの下で、隣り合う 2 本のテンションボルトが
+      // 黒いゴムの輪を通して貫く平たい弧の板。その中央から Collector's のブラケット（tb12、holder-parts.glb）を吊る
+      const bandY = -0.026, t = 0.0026;
+      const r0 = rodR - 0.0072, r1 = rodR + 0.0095;
+      const a0 = c - span / 2 - 0.07, a1 = c + span / 2 + 0.07;
+      const sh = new THREE.Shape();
+      const N = 24;
+      // ringM の角度 a の点は (r cos a, -r sin a)。形は (x, z) で描き、あとで水平に倒す
+      for (let i = 0; i <= N; i++) {
+        const a = a0 + ((a1 - a0) * i) / N;
+        if (i === 0) sh.moveTo(r1 * Math.cos(a), -r1 * Math.sin(a));
+        else sh.lineTo(r1 * Math.cos(a), -r1 * Math.sin(a));
+      }
+      for (let i = N; i >= 0; i--) {
+        const a = a0 + ((a1 - a0) * i) / N;
+        sh.lineTo(r0 * Math.cos(a), -r0 * Math.sin(a));
+      }
+      for (const e of [-1, 1]) {
+        const a = c + (e * span) / 2;
+        const hole = new THREE.Path();
+        hole.absarc(rodR * Math.cos(a), -rodR * Math.sin(a), 0.0052, 0, Math.PI * 2, true);
+        sh.holes.push(hole);
+        // 穴の黒いゴムの輪（ボルトが金属に触れない）
+        const ring = new THREE.TorusGeometry(0.0056, 0.0015, 8, 24);
+        ring.rotateX(Math.PI / 2);
+        bag.add(rubber, ring, ringM(a, rodR, bandY - t / 2));
+      }
+      const plate = new THREE.ExtrudeGeometry(sh, { depth: t, bevelEnabled: true, bevelSize: 0.0006, bevelThickness: 0.0006, bevelSegments: 2, curveSegments: 12 });
+      // 形の (x, y) → (x, z)、押し出し → -y
+      plate.rotateX(Math.PI / 2);
+      plate.translate(0, bandY, 0);
+      bag.add(metal, plate);
+      bag.add(partMaterial('tb12_chrome', kit.hardware), partGeometry('tb12_chrome'), ringM(c, at.z, at.y));
+      for (const k of ['black', 'rubber']) if (hasPart(`tb12_${k}`)) bag.add(partMaterial(`tb12_${k}`), partGeometry(`tb12_${k}`), ringM(c, at.z, at.y));
+    } else if (spec.mount === 'band') {
       // DW STM（サスペンション・タムマウント）: 胴に穴を開けず、打面側のテンションボルトの受けに留める帯。
       // その中央にタムアームを差す TB12 ブラケットが付く。帯の正確な形は資料で確かめられていない。
       const bandY = -0.028, bandR = rodR + 0.0065;

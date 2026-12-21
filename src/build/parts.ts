@@ -66,6 +66,7 @@ export const HOLDER_GLB = {
   thHeadBallX: 0.047, // 左右の玉の中心（±X）
   thTrack: [-0.032, 0.118] as const, // レールの範囲（Blender の Y。+Y = 奏者側 = Three.js の -Z）
   thFlute: 0.1, // L アームの先の溝の長さ
+  tb12H: 0.064, // タムのブラケット（tb12）の高さ（差し口から上端まで）
   ftTipTop: 0.03,
   ftBracketLeg: 0.033, // フロアタムのブラケット: 胴の表面から脚の軸まで
   ftBracketHalf: 0.02,

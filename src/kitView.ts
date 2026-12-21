@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { INCH, THRONE, type DrumItem, type Kit, type KitItem } from './model';
 import { buildCymbalBody, cymbalHeight } from './build/cymbal';
-import { FLOOR_LEG_PHASE, buildDrumBody } from './build/drum';
+import { FLOOR_LEG_PHASE, buildDrumBody, lugCount } from './build/drum';
 import { tomArmAttach } from './build/makers';
+import { kickMountFor, kickToms, tomMountAngle } from './build/mount';
+
 import { Bag, ball, cyl, disposeTree, ringM, rod, v } from './build/geo';
 import { HOLDER_GLB } from './build/parts';
 import { boomStand, clampJoint, memoryLock, hihatBaseY, pedal, tripod } from './build/hardware';
@@ -76,8 +78,9 @@ export class KitView {
         const node = this.nodes.get(tom.id);
         if (!node) continue;
         const at = tomArmAttach(this.kit, (tom.diameter * INCH) / 2);
+        const c = tomMountAngle(this.kit, tom, lugCount('tom', tom.diameter, this.kit));
         toms.push({
-          attach: v(0, at.y, at.z).applyMatrix4(node.tilt.matrixWorld),
+          attach: v(Math.cos(c) * at.z, at.y, -Math.sin(c) * at.z).applyMatrix4(node.tilt.matrixWorld),
           up: v(0, 1, 0).transformDirection(node.tilt.matrixWorld),
         });
       }
@@ -289,7 +292,8 @@ export class KitView {
       const D = item.depth * INCH;
       // タムマウントのブラケットの口にアームが入る（位置はメーカーごと）
       const at = tomArmAttach(this.kit, R);
-      const attach = bodyW(0, at.y, at.z);
+      const mc = tomMountAngle(this.kit, item, lugCount('tom', item.diameter, this.kit));
+      const attach = bodyW(Math.cos(mc) * at.z, at.y, -Math.sin(mc) * at.z);
       const kick = kickMountFor(this.kit, item);
       if (kick) {
         // バスドラムのタムホルダーから生やす（Blender の部品があれば、柱と L アームは rebuildHolders が作る）
@@ -338,26 +342,7 @@ export class KitView {
 
 }
 
-/** タムを載せるバスドラム（近くにあれば）。なければ単独スタンドになる。 */
-export function kickMountFor(kit: Kit, tom: DrumItem): DrumItem | null {
-  let best: DrumItem | null = null;
-  let bestD = 0.45;
-  for (const i of kit.items) {
-    if (i.type !== 'drum' || i.kind !== 'kick') continue;
-    const d = Math.hypot(i.x - tom.x, i.z - tom.z);
-    if (d < bestD) {
-      best = i;
-      bestD = d;
-    }
-  }
-  return best;
-}
-
-/** バスドラムのダブルタムホルダーに載せるタム（近い順に 2 つまで）。残りは単独スタンドになる */
-export function kickToms(kit: Kit, kick: DrumItem): DrumItem[] {
-  const list = kit.items.filter((i): i is DrumItem => i.type === 'drum' && i.kind === 'tom' && kickMountFor(kit, i)?.id === kick.id);
-  return list.sort((a, b) => Math.hypot(a.x - kick.x, a.z - kick.z) - Math.hypot(b.x - kick.x, b.z - kick.z)).slice(0, 2);
-}
+export { kickMountFor, kickToms } from './build/mount';
 
 /** 奏者から見て外側へ dist だけ離れた床上の点（スタンドの足元） */
 export function standFoot(p: THREE.Vector3, dist: number) {
