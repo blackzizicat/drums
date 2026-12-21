@@ -58,14 +58,20 @@ function steelHoop(t: number) {
  * DW True Hoop の断面（DW 公式の販売写真を手本）: 上は丸い縁、まっすぐな壁、下の縁は耳と耳の間ではほとんど出ない。
  * ボルトが通る所の耳は Blender の部品（hoop-parts.glb、blender/hoops.py）。外径は steelHoop と同じ 9.5mm
  */
+/** True Hoop の上の縁の、ヘッド面からの高さ */
+export const TRUE_HOOP_TOP = 0.0052;
+/** True Hoop の下の縁（耳）の下面の、ヘッド面からの深さ。全体の高さは約 20mm（以前は 27mm で高すぎた） */
+export const TRUE_HOOP_BOTTOM = 0.015;
 function trueHoop(t: number): [number, number][] {
-  const out = 0.004 + t, cz = 0.0053, rb = 0.0032, n = 14;
-  const pts: [number, number][] = [[0.004, -0.0185], [0.004, cz]];
+  // 上の縁はヘッド面から 3.7mm だけ出る（かつやさんの確認で、縁が高すぎたので下げた）
+  const out = 0.004 + t, cz = TRUE_HOOP_TOP - 0.003, rb = 0.003, n = 14;
+  const b = -TRUE_HOOP_BOTTOM;
+  const pts: [number, number][] = [[0.004, b], [0.004, cz]];
   for (let k = 0; k <= n; k++) {
     const th = Math.PI - ((Math.PI + (70 * Math.PI) / 180) * k) / n;
     pts.push([out + rb * Math.cos(th), cz + rb * Math.sin(th)]);
   }
-  pts.push([out, cz - rb * 0.95], [out, -0.0185 + t], [0.0072, -0.0185 + t], [0.0072, -0.0185], [0.004, -0.0185]);
+  pts.push([out, cz - rb * 0.95], [out, b + t], [0.0072, b + t], [0.0072, b], [0.004, b]);
   return pts;
 }
 
@@ -428,14 +434,14 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         });
       } else if (glb) {
         // M5 の四角頭ボルトとワッシャー（Blender の部品）。原点 = 下フランジ上面の座面、軸は胴の内側へ
-        const seat = ringM(a, rodR, y(SNARE_GLB.flangeTop)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
+        const seat = ringM(a, rodR, y(earHoop ? TRUE_HOOP_BOTTOM - 0.0023 : SNARE_GLB.flangeTop)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
         bag.fine(() => {
           bag.add(partMaterial('bolt', kit.hardware), partGeometry('bolt'), seat.clone());
           bag.add(partMaterial('washer', kit.hardware), partGeometry('washer'), seat.clone());
         });
       } else if (lugGlb) {
         // 原点 = ワッシャーの座面（コードの形のワッシャーの下面と同じ高さ）
-        const seat = ringM(a, rodR, y(washerD + 0.0007)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
+        const seat = ringM(a, rodR, y(earHoop ? TRUE_HOOP_BOTTOM - 0.0023 : washerD + 0.0007)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
         if (spec.hoop === 'diecast') {
           bag.add(metal, rbox(0.012, 0.0062, 0.017, 0.0022), ringM(a, rodR - 0.0008, y(0.0154)));
         }
@@ -461,7 +467,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         : style === 'bridge' ? footAt - 0.004
           : (centerLug ? D / 2 : lugAt) - (lugGlb ? SNARE_GLB.lugHeight : side1.h) / 2 + 0.002;
       // Blender のクローはロッドが通る筒の中からロッドが出る（ヘッド面より外）
-      const rodStart = glb ? SNARE_GLB.flangeTop : kickGlb ? -KICK_GLB.bossBottom - 0.002 : 0.014;
+      const rodStart = earHoop ? TRUE_HOOP_BOTTOM - 0.0023 : glb ? SNARE_GLB.flangeTop : kickGlb ? -KICK_GLB.bossBottom - 0.002 : 0.014;
       if (lugGlb || (kickGlb && hasPart('thread_sample'))) {
         // ネジ山は焼き込んだ法線マップ（1 ピッチ = 1 枚）を長さ方向に繰り返して貼る
         const len = rodEnd - rodStart;

@@ -34,17 +34,17 @@ GLB = os.path.join(S.ROOT, 'public', 'models', 'hoop-parts.glb')
 T = 0.0023                # 板厚
 WALL_IN = 0.004           # 壁の内側
 WALL_OUT = WALL_IN + T    # 壁の外側
-BOT = -0.0185             # 下の縁の下面
+BOT = -0.015              # 下の縁の下面（drum.ts の TRUE_HOOP_BOTTOM）
 ROD = 0.0105              # ボルトの軸（R からのずれ）
 EAR_OUT = 0.0175          # 耳の先（R からのずれ）
 EAR_HALF = 0.0118         # 耳の張り出しの周方向の半幅
 FILLET_HALF = 0.027       # 耳の左右で壁へ上がる部分の半幅
-FILLET_H = 0.0115         # 耳の中央で壁を上がる高さ
+FILLET_H = 0.0085         # 耳の中央で壁を上がる高さ
 
 
 def true_hoop_profile(n=14):
     """True Hoop の断面（drum.ts の trueHoop と同じ）: 上は丸い縁、壁、耳と耳の間の下の縁は少しだけ"""
-    cx, cz, rb = WALL_OUT, 0.0053, 0.0032
+    cx, cz, rb = WALL_OUT, 0.0022, 0.0030
     pts = [(WALL_IN, BOT), (WALL_IN, cz)]
     for k in range(n + 1):
         th = math.pi - (math.pi + math.radians(70)) * k / n

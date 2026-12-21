@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Kit } from '../model';
 import { Bag, ball, rod, v } from './geo';
 import { clampJoint, memoryLock, tripod } from './hardware';
+import { TRUE_HOOP_TOP } from './drum';
 import { makerSpec } from './makers';
 import { standMaterial } from './materials';
 import { HOLDER_GLB as H, hasPart, partGeometry, partMaterial } from './parts';
@@ -55,7 +56,8 @@ export function snareStand(bag: Bag, kit: Kit, body: THREE.Matrix4, rootRot: THR
   // フープの外の下の角（ゴムの受けの原点）
   const diecast = makerSpec(kit).hoop === 'diecast';
   const rh = R + (diecast ? 0.0118 : 0.0095);
-  const cornerY = -D - (diecast ? 0.0068 : 0.008);
+  const trueHoop = !diecast && !!makerSpec(kit).trueHoop && hasPart('hoop_ear');
+  const cornerY = -D - (diecast ? 0.0068 : trueHoop ? TRUE_HOOP_TOP : 0.008);
   for (const deg of ARM_ANGLES) {
     const a = deg * RAD;
     const c = Math.cos(a), s = Math.sin(a);
