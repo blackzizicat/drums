@@ -56,62 +56,134 @@ function steelHoop(t: number) {
 }
 /** トリプルフランジのフープの上の縁の、ヘッド面からの高さ */
 export const TRUE_HOOP_TOP = 0.0052;
-/** フープの下の縁（耳）の下面の、ヘッド面からの深さ。全体の高さは約 20mm（以前は 27mm で高すぎた） */
+/** フープの下の縁の下面の、ヘッド面からの深さ。全体の高さは約 20mm（以前は 27mm で高すぎた） */
 export const TRUE_HOOP_BOTTOM = 0.015;
+/** ボルトの座（下の縁のくぼみの上面）の、ヘッド面からの深さ */
+export const TRUE_HOOP_SEAT = 0.0127;
+
 /**
- * トリプルフランジのスチールフープの断面（Gibraltar の 2.3mm トリプルフランジの販売写真と Sweetwater の解説を手本）。
- * 1 枚の板が、下の縁で外へ折れ（1 つ目）、壁をまっすぐ上がり（2 つ目）、上で外へ丸く折り返して少し下へ垂れる（3 つ目）。
- * 折り返しの内側はすき間が空き、外から見ると上の縁の下に細い影が出る。ボルトの所の耳は Blender の部品（hoop_ear）。
- * t は板厚。DW・YAMAHA・Ludwig・SONOR・Canopus で共通（寸法は写真からの目分量）
+ * トリプルフランジのスチールフープの断面（Gibraltar の 2.3mm トリプルフランジの販売写真を手本）。
+ * 1 枚の板が、上で外へ丸く折り返して少し垂れ（上の縁）、壁をまっすぐ下り、下で外へ広い棚のように折れる（下の縁）。
+ * 下の縁の先は耳と耳の間では下へ折れてスカートになり、ボルトの所では棚がくぼんでボルトの座になる（スカートは途切れる）。
+ * dip = 0 が耳と耳の間、1 がボルトの真上。点の数は dip によらず同じ（周に沿って混ぜるため）。寸法は写真からの目分量
  */
-function trueHoop(t: number): [number, number][] {
+function tripleFlange(t: number, dip: number): [number, number][] {
   const wi = 0.004, wo = wi + t;
-  const ri = 0.0008;                     // 折り返しの内側の半径（すき間は 2·ri）
-  const cz = TRUE_HOOP_TOP - ri - t;     // 折り返しの中心の高さ
-  const cx = wo + ri;
-  const drop = 0.004;                    // 外へ垂れる長さ
-  const flare = 0.0003;                  // 垂れた先が少し外へ開く
-  const b = -TRUE_HOOP_BOTTOM;
-  const fl = wo + 0.0022;                // 耳と耳の間の下の縁の張り出し
-  const fr = 0.0012;                     // 下の折れの丸み
-  const n = 16;
-  const pts: [number, number][] = [[wi + 0.0005, b], [wi, b + 0.0005], [wi, cz]];
-  // 外側の面: 内壁から上を回って外へ
+  const ri = 0.0008, cz = TRUE_HOOP_TOP - ri - t, cx = wo + ri, drop = 0.004, flare = 0.0003;
+  const B = -TRUE_HOOP_BOTTOM;
+  const out = 0.0155;                          // 棚の先（R から）。ボルトの軸は 0.0105
+  const yl = -0.0105;                          // 棚の上面
+  const depth = TRUE_HOOP_SEAT - 0.0105;       // くぼみの深さ（ボルトの座 = yl - depth）
+  const fr = 0.0012, n = 12, m = 10;
+  // 棚の上面の、半径方向の各点でのくぼみ（ボルトの軸を中心に、なだらかなお椀）
+  const bowl = (r: number) => {
+    const u = Math.abs(r - 0.0105) / 0.0052;
+    return u >= 1 ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * u);
+  };
+  const dy = (r: number) => -depth * dip * Math.max(bowl(r), r > 0.0105 ? 1 : 0);
+  const pts: [number, number][] = [[wi + 0.0006, yl - t - fr * 0.6], [wi, yl - t + fr * 0.2], [wi, cz]];
+  // 上の縁（外側の面）
   for (let k = 1; k <= n; k++) {
     const th = Math.PI - (Math.PI * k) / n;
     pts.push([cx + (ri + t) * Math.cos(th), cz + (ri + t) * Math.sin(th)]);
   }
   pts.push([cx + ri + t + flare, cz - drop + t * 0.3], [cx + ri + t + flare - t * 0.3, cz - drop], [cx + ri + flare, cz - drop + t * 0.2]);
-  // 内側の面: 垂れた所の裏から折り返しの内側を戻って、壁の外面を下りる
+  // 上の縁（内側の面）
   for (let k = 0; k <= n; k++) {
     const th = (Math.PI * k) / n;
     pts.push([cx + ri * Math.cos(th), cz + ri * Math.sin(th)]);
   }
-  for (let k = 0; k <= 6; k++) {
-    const th = Math.PI - (Math.PI / 2) * (k / 6);
-    pts.push([wo + fr + fr * Math.cos(th), b + t + fr - fr * Math.sin(th)]);
+  // 壁の外面を下りて、棚へ丸く折れる
+  for (let k = 0; k <= 4; k++) {
+    const th = Math.PI - (Math.PI / 2) * (k / 4);
+    const r = wo + fr + fr * Math.cos(th);
+    pts.push([r, yl + fr - fr * Math.sin(th) + dy(r)]);
   }
-  pts.push([fl - 0.0005, b + t], [fl, b + t - 0.0006], [fl - 0.0004, b], [wi + 0.0005, b]);
+  // 棚の上面
+  const r0 = wo + fr, r1 = out - fr;
+  for (let k = 1; k < m; k++) {
+    const r = r0 + ((r1 - r0) * k) / m;
+    pts.push([r, yl + dy(r)]);
+  }
+  // 先の角を丸めて下へ（スカート）。くぼみの所ではスカートがほとんどなくなる
+  const skirtBot = B + (yl - depth - t - B) * dip;
+  const yEdge = yl + dy(out);
+  for (let k = 0; k <= 4; k++) {
+    const th = Math.PI / 2 - (Math.PI / 2) * (k / 4);
+    pts.push([r1 + fr * Math.cos(th), yEdge - fr + fr * Math.sin(th)]);
+  }
+  const sb = Math.min(skirtBot, yEdge - fr - 0.0003);
+  pts.push([out, sb + 0.0004], [out - 0.0004, sb], [out - t + 0.0002, sb], [out - t, sb + 0.0003]);
+  // 棚の裏
+  const yu = (r: number) => yl - t + dy(r);
+  pts.push([out - t, Math.min(yu(out - t), sb + 0.0003)]);
+  for (let k = 1; k < m; k++) {
+    const r = out - t - ((out - t - (wi + fr)) * k) / m;
+    pts.push([r, yu(r)]);
+  }
   return pts;
 }
 
 /**
- * True Hoop の耳を、ボルトの角度 a・胴の半径 R・ヘッド面の高さ y0 に、周に沿って曲げて置いた形。
- * 部品は「X = R からのずれ（外向き）、Y = ヘッドから外向き、Z = 周方向」で作ってある
+ * トリプルフランジのフープを周に沿って作る。ボルトの角度 rodAngles の所だけ下の縁がくぼむ。
+ * 角度はボルトの近くだけ細かく刻む（くぼみの形を出すため）。UV の u は周方向（磨き目の向き）
  */
-function trueHoopEar(R: number, a: number, y0: number, side: 1 | -1, t: number) {
-  const g = partGeometry('hoop_ear');
-  // 部品は板厚 2.3mm で作ってある。1.6mm のフープでは壁の外面が内へ寄るので、その分だけ耳も内へ寄せる
-  const dx = t - 0.0023;
-  const pos = g.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const r = R + pos.getX(i) + dx;
-    const phi = (side * pos.getZ(i)) / r;
-    pos.setXYZ(i, r * Math.cos(a - phi), y0 + side * pos.getY(i), -r * Math.sin(a - phi));
+function tripleFlangeHoop(R: number, y0: number, side: 1 | -1, t: number, rodAngles: number[], rep: number) {
+  const flat = 0.0045, taper = 0.0085;      // くぼみの平らな半幅・スカートへ戻るまでの半幅（周方向）
+  const rr = R + 0.0105;
+  const set = new Set<number>();
+  const coarse = Math.max(128, Math.round((2 * Math.PI * R) / 0.004));
+  for (let i = 0; i < coarse; i++) set.add((i / coarse) * Math.PI * 2);
+  for (const a of rodAngles) {
+    for (let k = -14; k <= 14; k++) {
+      const s = (k / 14) * (taper + 0.002);
+      set.add((((a + s / rr) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2));
+    }
   }
+  const angs = [...set].sort((p, q) => p - q);
+  const dipAt = (phi: number) => {
+    let best = 1;
+    for (const a of rodAngles) {
+      let d = Math.abs(phi - a) % (Math.PI * 2);
+      if (d > Math.PI) d = Math.PI * 2 - d;
+      best = Math.min(best, d);
+    }
+    const sArc = best * rr;
+    if (sArc <= flat) return 1;
+    if (sArc >= taper) return 0;
+    const u = (sArc - flat) / (taper - flat);
+    return 1 - u * u * (3 - 2 * u);
+  };
+  const np = tripleFlange(t, 0).length;
+  const cols = angs.length + 1;
+  const pos = new Float32Array(cols * (np + 1) * 3);
+  const uv = new Float32Array(cols * (np + 1) * 2);
+  for (let j = 0; j < cols; j++) {
+    const phi = j < angs.length ? angs[j] : Math.PI * 2;
+    const prof = tripleFlange(t, dipAt(phi % (Math.PI * 2)));
+    const c = Math.cos(phi), sn = Math.sin(phi);
+    for (let i = 0; i <= np; i++) {
+      const [r, y] = prof[i % np];
+      const o = (j * (np + 1) + i);
+      pos[o * 3] = (R + r) * c;
+      pos[o * 3 + 1] = y0 + side * y;
+      pos[o * 3 + 2] = -(R + r) * sn;
+      uv[o * 2] = (phi / (Math.PI * 2)) * rep;
+      uv[o * 2 + 1] = i / np;
+    }
+  }
+  const idx: number[] = [];
+  for (let j = 0; j < cols - 1; j++) {
+    for (let i = 0; i < np; i++) {
+      const a = j * (np + 1) + i, b = a + 1, c2 = a + (np + 1), d = c2 + 1;
+      if (side === 1) idx.push(a, c2, b, b, c2, d); else idx.push(a, b, c2, b, d, c2);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setIndex(idx);
   g.computeVertexNormals();
-  // フープの素材（磨き目のテクスチャ）と 1 つにまとめられるように UV を足す
-  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2));
   return g;
 }
 
@@ -297,7 +369,14 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   // （ロッドの軸が胴の表面から 13.5mm で同じ。バスドラムはロッドが外にあるので従来の形）
   const lugGlb = glb || (!isKick && turretLike && hasParts());
   // DW True Hoop（耳だけ張り出すフープ）。耳の部品があるときだけ
-  const earHoop = !isKick && spec.hoop === 'steel' && hasPart('hoop_ear');
+  const earHoop = !isKick && spec.hoop === 'steel';
+  // ボルトの角度（下のラグの並びと同じ式）。トリプルフランジの下の縁のくぼみの位置に使う
+  const rodAngles: number[] = [];
+  {
+    const nl = lugCount(item.kind, item.diameter, kit);
+    const ph = item.kind === 'tom' ? (0.75 * nl - 0.5) - Math.floor(0.75 * nl - 0.5) : 0.5;
+    for (let i = 0; i < nl; i++) rodAngles.push(((i + ph) / nl) * Math.PI * 2);
+  }
 
   // ── シェル ──
   if (metalShell) {
@@ -349,13 +428,17 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       const name = side === 1 ? 'hoop14_batter' : 'hoop14_snare';
       bag.add(partMaterial(name, kit.hardware), partGeometry(name), new THREE.Matrix4().makeTranslation(0, y0, 0));
     } else {
-      const prof = spec.hoop === 'diecast' ? DIECAST_HOOP : earHoop ? trueHoop(spec.steelT(item.diameter)) : steelHoop(spec.steelT(item.diameter));
-      if (hasPart('hoop14_batter')) {
+      const prof = spec.hoop === 'diecast' ? DIECAST_HOOP : steelHoop(spec.steelT(item.diameter));
+      const rep = (6 * R) / (7 * INCH);
+      const hoopMat = hasPart('hoop14_batter') ? partMaterial('hoop14_batter', kit.hardware) : metal;
+      if (earHoop) {
+        // トリプルフランジ（ボルトの所だけ下の縁がくぼむので、回転体ではなく周に沿って作る）
+        bag.add(hoopMat, tripleFlangeHoop(R, y0, side, spec.steelT(item.diameter), rodAngles, rep));
+      } else if (hasPart('hoop14_batter')) {
         // 断面は Blender のフープと同じなので形はコードで回し、素材（周方向の磨き目のラフネス）を Blender のフープから借りる。
         // 磨き目の細かさをそろえるため、UV の周方向を直径に比例して繰り返す（14" で 6 回 = Blender と同じ）
         const g = lathe(R, y0, side, prof, 256);
         const uv = g.attributes.uv as THREE.BufferAttribute;
-        const rep = (6 * R) / (7 * INCH);
         for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * rep);
         bag.add(partMaterial('hoop14_batter', kit.hardware), g);
       } else {
@@ -428,7 +511,6 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     const a = ((i + phase) / n) * Math.PI * 2 + kickOff;
     for (const sd of [1, -1] as const) {
       const y = (d: number) => (sd === 1 ? -d : -D + d); // ヘッド面からの距離 → y
-      if (earHoop) bag.add(hasPart('hoop14_batter') ? partMaterial('hoop14_batter', kit.hardware) : metal, trueHoopEar(R, a, sd === 1 ? 0 : -D, sd, spec.steelT(item.diameter)));
       if (kickGlb) {
         // 原点 = ロッドの軸とヘッド面の交点、+Y = ヘッドから外へ
         const at = ringM(a, rodR, y(0)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
@@ -456,14 +538,14 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         });
       } else if (glb) {
         // M5 の四角頭ボルトとワッシャー（Blender の部品）。原点 = 下フランジ上面の座面、軸は胴の内側へ
-        const seat = ringM(a, rodR, y(earHoop ? TRUE_HOOP_BOTTOM - 0.0023 : SNARE_GLB.flangeTop)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
+        const seat = ringM(a, rodR, y(earHoop ? TRUE_HOOP_SEAT : SNARE_GLB.flangeTop)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
         bag.fine(() => {
           bag.add(partMaterial('bolt', kit.hardware), partGeometry('bolt'), seat.clone());
           bag.add(partMaterial('washer', kit.hardware), partGeometry('washer'), seat.clone());
         });
       } else if (lugGlb) {
         // 原点 = ワッシャーの座面（コードの形のワッシャーの下面と同じ高さ）
-        const seat = ringM(a, rodR, y(earHoop ? TRUE_HOOP_BOTTOM - 0.0023 : washerD + 0.0007)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
+        const seat = ringM(a, rodR, y(earHoop ? TRUE_HOOP_SEAT : washerD + 0.0007)).multiply(sd === 1 ? new THREE.Matrix4() : flip);
         if (spec.hoop === 'diecast') {
           bag.add(metal, rbox(0.012, 0.0062, 0.017, 0.0022), ringM(a, rodR - 0.0008, y(0.0154)));
         }
@@ -489,7 +571,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         : style === 'bridge' ? footAt - 0.004
           : (centerLug ? D / 2 : lugAt) - (lugGlb ? SNARE_GLB.lugHeight : side1.h) / 2 + 0.002;
       // Blender のクローはロッドが通る筒の中からロッドが出る（ヘッド面より外）
-      const rodStart = earHoop ? TRUE_HOOP_BOTTOM - 0.0023 : glb ? SNARE_GLB.flangeTop : kickGlb ? -KICK_GLB.bossBottom - 0.002 : 0.014;
+      const rodStart = earHoop ? TRUE_HOOP_SEAT : glb ? SNARE_GLB.flangeTop : kickGlb ? -KICK_GLB.bossBottom - 0.002 : 0.014;
       if (lugGlb || (kickGlb && hasPart('thread_sample'))) {
         // ネジ山は焼き込んだ法線マップ（1 ピッチ = 1 枚）を長さ方向に繰り返して貼る
         const len = rodEnd - rodStart;
