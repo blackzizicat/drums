@@ -54,24 +54,44 @@ function steelHoop(t: number) {
     [0.0145, -0.0185 + t], [0.0145, -0.0185], [0.004, -0.0185], [0.004, 0.006],
   ], Math.min(0.0011, t * 0.45));
 }
-/**
- * DW True Hoop の断面（DW 公式の販売写真を手本）: 上は丸い縁、まっすぐな壁、下の縁は耳と耳の間ではほとんど出ない。
- * ボルトが通る所の耳は Blender の部品（hoop-parts.glb、blender/hoops.py）。外径は steelHoop と同じ 9.5mm
- */
-/** True Hoop の上の縁の、ヘッド面からの高さ */
+/** トリプルフランジのフープの上の縁の、ヘッド面からの高さ */
 export const TRUE_HOOP_TOP = 0.0052;
-/** True Hoop の下の縁（耳）の下面の、ヘッド面からの深さ。全体の高さは約 20mm（以前は 27mm で高すぎた） */
+/** フープの下の縁（耳）の下面の、ヘッド面からの深さ。全体の高さは約 20mm（以前は 27mm で高すぎた） */
 export const TRUE_HOOP_BOTTOM = 0.015;
+/**
+ * トリプルフランジのスチールフープの断面（Gibraltar の 2.3mm トリプルフランジの販売写真と Sweetwater の解説を手本）。
+ * 1 枚の板が、下の縁で外へ折れ（1 つ目）、壁をまっすぐ上がり（2 つ目）、上で外へ丸く折り返して少し下へ垂れる（3 つ目）。
+ * 折り返しの内側はすき間が空き、外から見ると上の縁の下に細い影が出る。ボルトの所の耳は Blender の部品（hoop_ear）。
+ * t は板厚。DW・YAMAHA・Ludwig・SONOR・Canopus で共通（寸法は写真からの目分量）
+ */
 function trueHoop(t: number): [number, number][] {
-  // 上の縁はヘッド面から 3.7mm だけ出る（かつやさんの確認で、縁が高すぎたので下げた）
-  const out = 0.004 + t, cz = TRUE_HOOP_TOP - 0.003, rb = 0.003, n = 14;
+  const wi = 0.004, wo = wi + t;
+  const ri = 0.0008;                     // 折り返しの内側の半径（すき間は 2·ri）
+  const cz = TRUE_HOOP_TOP - ri - t;     // 折り返しの中心の高さ
+  const cx = wo + ri;
+  const drop = 0.004;                    // 外へ垂れる長さ
+  const flare = 0.0003;                  // 垂れた先が少し外へ開く
   const b = -TRUE_HOOP_BOTTOM;
-  const pts: [number, number][] = [[0.004, b], [0.004, cz]];
-  for (let k = 0; k <= n; k++) {
-    const th = Math.PI - ((Math.PI + (70 * Math.PI) / 180) * k) / n;
-    pts.push([out + rb * Math.cos(th), cz + rb * Math.sin(th)]);
+  const fl = wo + 0.0022;                // 耳と耳の間の下の縁の張り出し
+  const fr = 0.0012;                     // 下の折れの丸み
+  const n = 16;
+  const pts: [number, number][] = [[wi + 0.0005, b], [wi, b + 0.0005], [wi, cz]];
+  // 外側の面: 内壁から上を回って外へ
+  for (let k = 1; k <= n; k++) {
+    const th = Math.PI - (Math.PI * k) / n;
+    pts.push([cx + (ri + t) * Math.cos(th), cz + (ri + t) * Math.sin(th)]);
   }
-  pts.push([out, cz - rb * 0.95], [out, b + t], [0.0072, b + t], [0.0072, b], [0.004, b]);
+  pts.push([cx + ri + t + flare, cz - drop + t * 0.3], [cx + ri + t + flare - t * 0.3, cz - drop], [cx + ri + flare, cz - drop + t * 0.2]);
+  // 内側の面: 垂れた所の裏から折り返しの内側を戻って、壁の外面を下りる
+  for (let k = 0; k <= n; k++) {
+    const th = (Math.PI * k) / n;
+    pts.push([cx + ri * Math.cos(th), cz + ri * Math.sin(th)]);
+  }
+  for (let k = 0; k <= 6; k++) {
+    const th = Math.PI - (Math.PI / 2) * (k / 6);
+    pts.push([wo + fr + fr * Math.cos(th), b + t + fr - fr * Math.sin(th)]);
+  }
+  pts.push([fl - 0.0005, b + t], [fl, b + t - 0.0006], [fl - 0.0004, b], [wi + 0.0005, b]);
   return pts;
 }
 
@@ -79,11 +99,13 @@ function trueHoop(t: number): [number, number][] {
  * True Hoop の耳を、ボルトの角度 a・胴の半径 R・ヘッド面の高さ y0 に、周に沿って曲げて置いた形。
  * 部品は「X = R からのずれ（外向き）、Y = ヘッドから外向き、Z = 周方向」で作ってある
  */
-function trueHoopEar(R: number, a: number, y0: number, side: 1 | -1) {
+function trueHoopEar(R: number, a: number, y0: number, side: 1 | -1, t: number) {
   const g = partGeometry('hoop_ear');
+  // 部品は板厚 2.3mm で作ってある。1.6mm のフープでは壁の外面が内へ寄るので、その分だけ耳も内へ寄せる
+  const dx = t - 0.0023;
   const pos = g.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
-    const r = R + pos.getX(i);
+    const r = R + pos.getX(i) + dx;
     const phi = (side * pos.getZ(i)) / r;
     pos.setXYZ(i, r * Math.cos(a - phi), y0 + side * pos.getY(i), -r * Math.sin(a - phi));
   }
@@ -275,7 +297,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   // （ロッドの軸が胴の表面から 13.5mm で同じ。バスドラムはロッドが外にあるので従来の形）
   const lugGlb = glb || (!isKick && turretLike && hasParts());
   // DW True Hoop（耳だけ張り出すフープ）。耳の部品があるときだけ
-  const earHoop = !isKick && spec.hoop === 'steel' && !!spec.trueHoop && hasPart('hoop_ear');
+  const earHoop = !isKick && spec.hoop === 'steel' && hasPart('hoop_ear');
 
   // ── シェル ──
   if (metalShell) {
@@ -406,7 +428,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     const a = ((i + phase) / n) * Math.PI * 2 + kickOff;
     for (const sd of [1, -1] as const) {
       const y = (d: number) => (sd === 1 ? -d : -D + d); // ヘッド面からの距離 → y
-      if (earHoop) bag.add(hasPart('hoop14_batter') ? partMaterial('hoop14_batter', kit.hardware) : metal, trueHoopEar(R, a, sd === 1 ? 0 : -D, sd));
+      if (earHoop) bag.add(hasPart('hoop14_batter') ? partMaterial('hoop14_batter', kit.hardware) : metal, trueHoopEar(R, a, sd === 1 ? 0 : -D, sd, spec.steelT(item.diameter)));
       if (kickGlb) {
         // 原点 = ロッドの軸とヘッド面の交点、+Y = ヘッドから外へ
         const at = ringM(a, rodR, y(0)).multiply(sd === 1 ? new THREE.Matrix4() : flip);

@@ -28,8 +28,6 @@ export interface MakerSpec {
   series: string;
   lug: LugStyle;
   hoop: HoopStyle;
-  /** スチールフープが DW True Hoop の形（上が丸い縁、下の縁はボルトの所だけ耳が張り出す） */
-  trueHoop?: boolean;
   /** スチールフープの板厚 [m]。diameter はインチ */
   steelT: (diameter: number) => number;
   mount: TomMount;
@@ -46,7 +44,7 @@ const STEEL_23 = (d: number) => (d <= 10 ? 0.0016 : 0.0023);
 
 export const MAKER_SPECS: Record<Maker, MakerSpec> = {
   // DW Collector's: タレットラグ、True Hoop（8"・10" は 1.6mm、16" は 2.3mm）、STM、フェルト付きクロー
-  dw: { series: "Collector's", lug: 'turret', hoop: 'steel', trueHoop: true, steelT: STEEL_23, mount: 'band', mountRubber: false, clawPad: 'felt', badge: 'oval' },
+  dw: { series: "Collector's", lug: 'turret', hoop: 'steel', steelT: STEEL_23, mount: 'band', mountRubber: false, clawPad: 'felt', badge: 'oval' },
   // TAMA Starclassic Maple（販売店の仕様表）: 「Lugs: Proprietary」「Hoops: Die-cast」「Star-Cast mounting system」
   tama: { series: 'Starclassic Maple', lug: 'compact', hoop: 'diecast', steelT: STEEL_23, mount: 'hoop', mountRubber: true, clawPad: 'rubber', badge: 'rect' },
   // YAMAHA Recording Custom（公式仕様）: 一体型の高張力ラグ、タム・フロアは 1.6mm スチールのトリプルフランジ、
@@ -71,10 +69,10 @@ export const MAKER_SPECS: Record<Maker, MakerSpec> = {
   // トリプルフランジのスチールフープ（板厚の記載なし）、ラグの穴を使う Atlas マウント、絶縁付きクロー、
   // 鋳造真鍮の Keystone バッジ
   ludwig: { series: 'Classic Maple', lug: 'mini', hoop: 'steel', steelT: STEEL_23, mount: 'shell', mountRubber: false, clawPad: 'rubber', badge: 'keystone' },
-  // SONOR SQ2（公式）: 片側用ラグ（ネジ穴の間隔 1-1/4"、販売店の部品表記）、ダイキャストフープを選べる、
-  // T.A.R. タムホルダー、APS（木と金属の間にゴム）
-  sonor: { series: 'SQ2', lug: 'slim', hoop: 'diecast', steelT: STEEL_23, mount: 'shell', mountRubber: true, clawPad: 'rubber', badge: 'rect' },
-  // Canopus Neo-Vintage NV60-M2（公式）: 1.6mm スチールフープ、DSS タムマウント標準
+  // SONOR SQ2（公式）: 片側用ラグ（ネジ穴の間隔 1-1/4"、販売店の部品表記）、T.A.R. タムホルダー、APS（木と金属の間にゴム）。
+  // フープは販売店の仕様で 2.3mm の Power Hoop（トリプルフランジ）。ダイキャストは注文時の選択肢
+  sonor: { series: 'SQ2', lug: 'slim', hoop: 'steel', steelT: STEEL_23, mount: 'shell', mountRubber: true, clawPad: 'rubber', badge: 'rect' },
+  // Canopus Neo-Vintage NV60-M2（公式）: 1.6mm のプレスのスチールフープ（トリプルフランジかは未確認、形は同じにしている）、DSS タムマウント標準
   canopus: { series: 'Neo-Vintage', lug: 'tube', hoop: 'steel', steelT: () => 0.0016, mount: 'ring', mountRubber: true, clawPad: 'felt', badge: 'oval' },
 };
 

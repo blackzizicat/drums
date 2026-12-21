@@ -55,8 +55,8 @@ export function snareStand(bag: Bag, kit: Kit, body: THREE.Matrix4, rootRot: THR
   addAll(bag, 'sb_hub', body.clone().multiply(new THREE.Matrix4().makeTranslation(0, hubY, 0)));
   // フープの外の下の角（ゴムの受けの原点）
   const diecast = makerSpec(kit).hoop === 'diecast';
-  const rh = R + (diecast ? 0.0118 : 0.0095);
-  const trueHoop = !diecast && !!makerSpec(kit).trueHoop && hasPart('hoop_ear');
+  const rh = R + (diecast ? 0.0118 : 0.0112);
+  const trueHoop = !diecast && hasPart('hoop_ear');
   const cornerY = -D - (diecast ? 0.0068 : trueHoop ? TRUE_HOOP_TOP : 0.008);
   for (const deg of ARM_ANGLES) {
     const a = deg * RAD;

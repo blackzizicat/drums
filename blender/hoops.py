@@ -42,14 +42,24 @@ FILLET_HALF = 0.027       # 耳の左右で壁へ上がる部分の半幅
 FILLET_H = 0.0085         # 耳の中央で壁を上がる高さ
 
 
-def true_hoop_profile(n=14):
-    """True Hoop の断面（drum.ts の trueHoop と同じ）: 上は丸い縁、壁、耳と耳の間の下の縁は少しだけ"""
-    cx, cz, rb = WALL_OUT, 0.0022, 0.0030
-    pts = [(WALL_IN, BOT), (WALL_IN, cz)]
+def true_hoop_profile(n=16):
+    """トリプルフランジの断面（drum.ts の trueHoop と同じ）: 下で外へ折れ、壁を上がり、上で外へ丸く折り返して垂れる"""
+    TOP, ri, drop, flare = 0.0052, 0.0008, 0.004, 0.0003
+    wi, wo = WALL_IN, WALL_OUT
+    cz, cx = TOP - ri - T, wo + ri
+    fl, fr = wo + 0.0022, 0.0012
+    pts = [(wi + 0.0005, BOT), (wi, BOT + 0.0005), (wi, cz)]
+    for k in range(1, n + 1):
+        th = math.pi - math.pi * k / n
+        pts.append((cx + (ri + T) * math.cos(th), cz + (ri + T) * math.sin(th)))
+    pts += [(cx + ri + T + flare, cz - drop + T * 0.3), (cx + ri + T + flare - T * 0.3, cz - drop), (cx + ri + flare, cz - drop + T * 0.2)]
     for k in range(n + 1):
-        th = math.pi - (math.pi + math.radians(70)) * k / n
-        pts.append((cx + rb * math.cos(th), cz + rb * math.sin(th)))
-    pts += [(WALL_OUT, cz - rb * 0.95), (WALL_OUT, BOT + T), (0.0072, BOT + T), (0.0072, BOT)]
+        th = math.pi * k / n
+        pts.append((cx + ri * math.cos(th), cz + ri * math.sin(th)))
+    for k in range(7):
+        th = math.pi - (math.pi / 2) * (k / 6)
+        pts.append((wo + fr + fr * math.cos(th), BOT + T + fr - fr * math.sin(th)))
+    pts += [(fl - 0.0005, BOT + T), (fl, BOT + T - 0.0006), (fl - 0.0004, BOT)]
     return pts
 
 
