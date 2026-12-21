@@ -54,6 +54,39 @@ function steelHoop(t: number) {
     [0.0145, -0.0185 + t], [0.0145, -0.0185], [0.004, -0.0185], [0.004, 0.006],
   ], Math.min(0.0011, t * 0.45));
 }
+/**
+ * DW True Hoop の断面（DW 公式の販売写真を手本）: 上は丸い縁、まっすぐな壁、下の縁は耳と耳の間ではほとんど出ない。
+ * ボルトが通る所の耳は Blender の部品（hoop-parts.glb、blender/hoops.py）。外径は steelHoop と同じ 9.5mm
+ */
+function trueHoop(t: number): [number, number][] {
+  const out = 0.004 + t, cz = 0.0053, rb = 0.0032, n = 14;
+  const pts: [number, number][] = [[0.004, -0.0185], [0.004, cz]];
+  for (let k = 0; k <= n; k++) {
+    const th = Math.PI - ((Math.PI + (70 * Math.PI) / 180) * k) / n;
+    pts.push([out + rb * Math.cos(th), cz + rb * Math.sin(th)]);
+  }
+  pts.push([out, cz - rb * 0.95], [out, -0.0185 + t], [0.0072, -0.0185 + t], [0.0072, -0.0185], [0.004, -0.0185]);
+  return pts;
+}
+
+/**
+ * True Hoop の耳を、ボルトの角度 a・胴の半径 R・ヘッド面の高さ y0 に、周に沿って曲げて置いた形。
+ * 部品は「X = R からのずれ（外向き）、Y = ヘッドから外向き、Z = 周方向」で作ってある
+ */
+function trueHoopEar(R: number, a: number, y0: number, side: 1 | -1) {
+  const g = partGeometry('hoop_ear');
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const r = R + pos.getX(i);
+    const phi = (side * pos.getZ(i)) / r;
+    pos.setXYZ(i, r * Math.cos(a - phi), y0 + side * pos.getY(i), -r * Math.sin(a - phi));
+  }
+  g.computeVertexNormals();
+  // フープの素材（磨き目のテクスチャ）と 1 つにまとめられるように UV を足す
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2));
+  return g;
+}
+
 /** ダイキャストフープの断面。厚い一枚の壁で、上端が外へ丸く張り出す（Gretsch は 4mm と公表）。 */
 const DIECAST_HOOP = bevel([
   [0.004, 0.0068], [0.0118, 0.0068], [0.0118, 0.003], [0.0082, 0.0008], [0.0082, -0.0185], [0.004, -0.0185], [0.004, 0.0068],
@@ -235,6 +268,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   // タレットラグのタム・フロアタム・浅いスネアも、スネアと同じ Blender のラグ・ボルト・ワッシャーを使う
   // （ロッドの軸が胴の表面から 13.5mm で同じ。バスドラムはロッドが外にあるので従来の形）
   const lugGlb = glb || (!isKick && turretLike && hasParts());
+  // DW True Hoop（耳だけ張り出すフープ）。耳の部品があるときだけ
+  const earHoop = !isKick && spec.hoop === 'steel' && !!spec.trueHoop && hasPart('hoop_ear');
 
   // ── シェル ──
   if (metalShell) {
@@ -281,12 +316,12 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       // 胴と同じ仕上げの木製フープ。DW（"matching wood bass drum hoops"）・YAMAHA（"Wood hoop"）は公式に記載。
       // 他社は記載を確かめられていないが、上位機種は木製が多いので同じにしている。
       bag.add(kitShell, lathe(R, y0, side, WOOD_HOOP));
-    } else if (glb && item.diameter === 14) {
+    } else if (glb && item.diameter === 14 && !earHoop) {
       // 14" は Blender で作ったフープ（ボルト穴、スナッピー側はスネアゲート付き）
       const name = side === 1 ? 'hoop14_batter' : 'hoop14_snare';
       bag.add(partMaterial(name, kit.hardware), partGeometry(name), new THREE.Matrix4().makeTranslation(0, y0, 0));
     } else {
-      const prof = spec.hoop === 'diecast' ? DIECAST_HOOP : steelHoop(spec.steelT(item.diameter));
+      const prof = spec.hoop === 'diecast' ? DIECAST_HOOP : earHoop ? trueHoop(spec.steelT(item.diameter)) : steelHoop(spec.steelT(item.diameter));
       if (hasPart('hoop14_batter')) {
         // 断面は Blender のフープと同じなので形はコードで回し、素材（周方向の磨き目のラフネス）を Blender のフープから借りる。
         // 磨き目の細かさをそろえるため、UV の周方向を直径に比例して繰り返す（14" で 6 回 = Blender と同じ）
@@ -365,6 +400,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     const a = ((i + phase) / n) * Math.PI * 2 + kickOff;
     for (const sd of [1, -1] as const) {
       const y = (d: number) => (sd === 1 ? -d : -D + d); // ヘッド面からの距離 → y
+      if (earHoop) bag.add(hasPart('hoop14_batter') ? partMaterial('hoop14_batter', kit.hardware) : metal, trueHoopEar(R, a, sd === 1 ? 0 : -D, sd));
       if (kickGlb) {
         // 原点 = ロッドの軸とヘッド面の交点、+Y = ヘッドから外へ
         const at = ringM(a, rodR, y(0)).multiply(sd === 1 ? new THREE.Matrix4() : flip);

@@ -28,6 +28,8 @@ export interface MakerSpec {
   series: string;
   lug: LugStyle;
   hoop: HoopStyle;
+  /** スチールフープが DW True Hoop の形（上が丸い縁、下の縁はボルトの所だけ耳が張り出す） */
+  trueHoop?: boolean;
   /** スチールフープの板厚 [m]。diameter はインチ */
   steelT: (diameter: number) => number;
   mount: TomMount;
@@ -44,7 +46,7 @@ const STEEL_23 = (d: number) => (d <= 10 ? 0.0016 : 0.0023);
 
 export const MAKER_SPECS: Record<Maker, MakerSpec> = {
   // DW Collector's: タレットラグ、True Hoop（8"・10" は 1.6mm、16" は 2.3mm）、STM、フェルト付きクロー
-  dw: { series: "Collector's", lug: 'turret', hoop: 'steel', steelT: STEEL_23, mount: 'band', mountRubber: false, clawPad: 'felt', badge: 'oval' },
+  dw: { series: "Collector's", lug: 'turret', hoop: 'steel', trueHoop: true, steelT: STEEL_23, mount: 'band', mountRubber: false, clawPad: 'felt', badge: 'oval' },
   // TAMA Starclassic Maple（販売店の仕様表）: 「Lugs: Proprietary」「Hoops: Die-cast」「Star-Cast mounting system」
   tama: { series: 'Starclassic Maple', lug: 'compact', hoop: 'diecast', steelT: STEEL_23, mount: 'hoop', mountRubber: true, clawPad: 'rubber', badge: 'rect' },
   // YAMAHA Recording Custom（公式仕様）: 一体型の高張力ラグ、タム・フロアは 1.6mm スチールのトリプルフランジ、

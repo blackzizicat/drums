@@ -10,8 +10,8 @@ import { hardwareSpec } from './materials';
 // snare-parts.glb: スネアの部品（blender/snare_dw.py）、kit-parts.glb: バスドラムなどの金具（blender/kit_dw.py）、
 // stand-parts.glb: スタンドの金具と三脚の脚（blender/stand_dw.py）、pedal-parts.glb: キックとハイハットのペダル（blender/pedal_dw.py）、
 // lug-parts.glb: メーカーごとのラグ（blender/lugs.py）、holder-parts.glb: スネアスタンドのかご・タムホルダー・フロアタムの脚の部品（blender/holder_dw.py）、
-// cymbal-parts.glb: シンバルの表面のテクスチャ（blender/cymbal.py）
-const URLS = ['snare-parts.glb', 'kit-parts.glb', 'stand-parts.glb', 'pedal-parts.glb', 'lug-parts.glb', 'holder-parts.glb', 'cymbal-parts.glb'].map((f) => `${import.meta.env.BASE_URL}models/${f}`);
+// cymbal-parts.glb: シンバルの表面のテクスチャ（blender/cymbal.py）、hoop-parts.glb: DW True Hoop の耳（blender/hoops.py）
+const URLS = ['snare-parts.glb', 'kit-parts.glb', 'stand-parts.glb', 'pedal-parts.glb', 'lug-parts.glb', 'holder-parts.glb', 'cymbal-parts.glb', 'hoop-parts.glb'].map((f) => `${import.meta.env.BASE_URL}models/${f}`);
 
 interface Part {
   geometry: THREE.BufferGeometry;
