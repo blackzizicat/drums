@@ -29,7 +29,12 @@ export interface MakerSpec {
   lug: LugStyle;
   hoop: HoopStyle;
   /** スチールフープの板厚 [m]。diameter はインチ */
-  steelT: (diameter: number) => number;
+  steelT: (diameter: number, kind?: DrumKind) => number;
+  /** スチールフープの上の縁が丸い玉縁（DW True Hoop） */
+  roundTop?: boolean;
+  /** ダイキャストフープの耳の形（丸い / 三角）と、ボルトの上の上の縁の切り欠き */
+  diecastEar?: 'round' | 'tri';
+  diecastNotch?: boolean;
   mount: TomMount;
   /** マウントにゴムの緩衝材が付くか */
   mountRubber: boolean;
@@ -44,20 +49,20 @@ const STEEL_23 = (d: number) => (d <= 10 ? 0.0016 : 0.0023);
 
 export const MAKER_SPECS: Record<Maker, MakerSpec> = {
   // DW Collector's: タレットラグ、True Hoop（8"・10" は 1.6mm、16" は 2.3mm）、STM、フェルト付きクロー
-  dw: { series: "Collector's", lug: 'turret', hoop: 'steel', steelT: STEEL_23, mount: 'band', mountRubber: false, clawPad: 'felt', badge: 'oval' },
+  dw: { series: "Collector's", lug: 'turret', hoop: 'steel', roundTop: true, steelT: (d, kind) => (kind === 'snare' ? 0.003 : d <= 10 ? 0.0016 : 0.0023), mount: 'band', mountRubber: false, clawPad: 'felt', badge: 'oval' },
   // TAMA Starclassic Maple（販売店の仕様表）: 「Lugs: Proprietary」「Hoops: Die-cast」「Star-Cast mounting system」
-  tama: { series: 'Starclassic Maple', lug: 'compact', hoop: 'diecast', steelT: STEEL_23, mount: 'hoop', mountRubber: true, clawPad: 'rubber', badge: 'rect' },
+  tama: { series: 'Starclassic Maple', lug: 'compact', hoop: 'diecast', diecastEar: 'round', diecastNotch: true, steelT: STEEL_23, mount: 'hoop', mountRubber: true, clawPad: 'rubber', badge: 'rect' },
   // YAMAHA Recording Custom（公式仕様）: 一体型の高張力ラグ、タム・フロアは 1.6mm スチールのトリプルフランジ、
   // バスドラムは木製フープ、Y.E.S.S. マウント（ブラケットと胴の接点を最小にする）
   yamaha: { series: 'Recording Custom', lug: 'onePiece', hoop: 'steel', steelT: () => 0.0016, mount: 'shell', mountRubber: false, clawPad: 'rubber', badge: 'rect' },
   // Pearl Masters Maple Pure（公式）: CL Bridge Lug、MasterCast ダイキャストフープ、R2 Air サスペンション、
   // ゴムの当て付きクロー（D054）
-  pearl: { series: 'Masters Maple Pure', lug: 'bridge', hoop: 'diecast', steelT: STEEL_23, mount: 'ring', mountRubber: true, clawPad: 'rubber', badge: 'oval' },
+  pearl: { series: 'Masters Maple Pure', lug: 'bridge', hoop: 'diecast', diecastEar: 'tri', diecastNotch: true, steelT: STEEL_23, mount: 'ring', mountRubber: true, clawPad: 'rubber', badge: 'oval' },
   // Gretsch USA Custom（公式）: 4mm ダイキャストフープ、GTS（専用ラグ付きのサスペンション）、パッド付きクロー。
   // ボルト数（両面の合計）: タム 8〜12" は 10、13" は 12、14〜15" は 16 / フロア 13" は 12、14〜16" は 16、18" は 20 /
   // バスドラム 16〜18" は 16、22〜26" は 20
   gretsch: {
-    series: 'USA Custom', lug: 'round', hoop: 'diecast', steelT: STEEL_23, mount: 'ring', mountRubber: false, clawPad: 'rubber', badge: 'round',
+    series: 'USA Custom', lug: 'round', hoop: 'diecast', diecastEar: 'round', steelT: STEEL_23, mount: 'ring', mountRubber: false, clawPad: 'rubber', badge: 'round',
     lugs: (kind, d) => {
       if (kind === 'tom') return d <= 12 ? 5 : d <= 13 ? 6 : 8;
       if (kind === 'floor') return d <= 13 ? 6 : d <= 16 ? 8 : 10;
