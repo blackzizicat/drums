@@ -5,7 +5,7 @@ import { Bag, plank, ringM, v } from './geo';
 import { makerSpec, tomArmAttach, type LugStyle } from './makers';
 import { tomMountAngle } from './mount';
 import { lugParts } from './lugs';
-import { KICK_GLB, SNARE_GLB, hasPart, hasParts, partGeometry, partMaterial } from './parts';
+import { KICK_GLB, SNARE_GLB, hasPart, hasParts, partGeometry, partMaterial, partTextures } from './parts';
 import {
   badgeMaterial, dotMaterial, feltMaterial, hardwareMaterial, headMaterial, innerShellMaterial, rubberMaterial,
   shellMaterial, snareMetalMaterial, snareWireMaterial,
@@ -392,7 +392,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const metal = hardwareMaterial(kit.hardware);
   const rubber = rubberMaterial();
   const felt = feltMaterial();
-  const head = headMaterial(item.head);
+  const head = headMaterial(item.head, partTextures(item.head === 'dot' ? 'head_clear' : `head_${item.head}`));
   const kitShell = shellMaterial(kit.shell.color, kit.shell.finish);
   const own = snareShell === 'paint' ? item.shellColor ?? kit.shell : null;
   const shell = metalShell ? snareMetalMaterial(snareShell)
@@ -451,9 +451,15 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     const skin = film(R - 0.0042, side === -1 ? port : undefined);
     skin.rotateX((-side * Math.PI) / 2);
     skin.translate(0, y0 + side * 0.0015, 0);
-    const skinMat = glb && item.head === 'coated' ? coatedHead() : head;
+    const skinMat = head;
     bag.add(skinMat, skin);
-    bag.add(skinMat, lathe(R, y0, side, HEAD_COLLAR));
+    // カラーの UV はヘッドの画像の外周（円の外 = 縁の色）を指すように、真上から見た位置で付ける
+    const collar = lathe(R, y0, side, HEAD_COLLAR);
+    {
+      const p = collar.attributes.position as THREE.BufferAttribute, uv = collar.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / (2 * R) + 0.5, 0.5 - (side * p.getZ(i)) / (2 * R));
+    }
+    bag.add(skinMat, collar);
     if (item.head === 'dot' && side === 1) {
       const dot = new THREE.CircleGeometry(R * 0.42, 64);
       dot.rotateX(-Math.PI / 2);
@@ -882,12 +888,3 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
 
 export const FLOOR_LEG_PHASE = Math.PI / 6;
 
-let coatedHeadMat: THREE.MeshStandardMaterial | null = null;
-/** Blender で作ったコーテッドヘッドの素材（ザラ塗りの法線・粗さ、スティックの跡）。UV はヘッド全面で 0〜1 */
-function coatedHead() {
-  if (!coatedHeadMat) {
-    coatedHeadMat = partMaterial('head_sample').clone();
-    coatedHeadMat.side = THREE.DoubleSide;
-  }
-  return coatedHeadMat;
-}

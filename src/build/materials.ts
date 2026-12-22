@@ -479,7 +479,35 @@ export function leatherMaterial() {
   }));
 }
 
-export function headMaterial(type: HeadType) {
+/** ヘッドの表面の画像（blender/heads.py）。drum.ts が GLB から渡す。UV はヘッドの全面 = 画像の全面 */
+export interface HeadTextures {
+  map: THREE.Texture;
+  normalMap: THREE.Texture | null;
+  roughnessMap: THREE.Texture | null;
+}
+
+export function headMaterial(type: HeadType, glb?: HeadTextures | null) {
+  if (glb) {
+    return cached(`head-glb-${type}`, () => {
+      const t = { name: `head_${type === 'dot' ? 'clear' : type}`, map: glb.map, normalMap: glb.normalMap, roughnessMap: glb.roughnessMap, side: THREE.DoubleSide };
+      switch (type) {
+        case 'coated':
+          // 白いザラ塗り（粒は法線、スティックの跡は色と粗さに入っている）
+          return new THREE.MeshStandardMaterial({ ...t, color: '#ffffff', roughness: 1, metalness: 0 });
+        case 'black':
+          return new THREE.MeshPhysicalMaterial({ ...t, color: '#ffffff', roughness: 1, clearcoat: 0.25, clearcoatRoughness: 0.45 });
+        case 'calf':
+          return new THREE.MeshStandardMaterial({ ...t, color: '#ffffff', roughness: 1, metalness: 0 });
+        default:
+          // クリア / センタードット: 透けるフィルム。うねりと擦り傷（そこだけ曇る）は画像に入っている
+          return new THREE.MeshPhysicalMaterial({
+            ...t, color: '#f2f6f8', roughness: 1, transmission: 1, ior: 1.65, thickness: 0.0003,
+            attenuationColor: new THREE.Color('#e8f0e4'), attenuationDistance: 0.02,
+            clearcoat: 1, clearcoatRoughness: 0.04, specularIntensity: 1,
+          });
+      }
+    });
+  }
   return cached(`head-${type}`, () => {
     switch (type) {
       case 'coated':
