@@ -3,15 +3,16 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { INCH, type DrumItem, type DrumKind, type Kit, type ShellFinish } from '../model';
 import { Bag, plank, ringM, v } from './geo';
-import { makerSpec, tomArmAttach, type LugStyle } from './makers';
+import { makerOf, makerSpec, tomArmAttach, type LugStyle } from './makers';
 import { tomMountAngle } from './mount';
 import { lugParts } from './lugs';
 import { KICK_GLB, SNARE_GLB, hasPart, hasParts, partGeometry, partMaterial, partTextures } from './parts';
 import { SHELL_TILE } from './materials';
 import {
   badgeMaterial, dotMaterial, feltMaterial, hardwareMaterial, headMaterial, innerShellMaterial, rubberMaterial,
-  shellMaterial, snareMetalMaterial, snareWireMaterial, strapMaterial,
+  shellMaterial, snareMetalMaterial, snareWireMaterial, strapMaterial, cordMaterial,
 } from './materials';
+import { STRAINERS } from './strainers';
 
 export function lugCount(kind: DrumKind, diameter: number, kit?: Kit) {
   const own = kit ? makerSpec(kit).lugs?.(kind, diameter) : undefined;
@@ -126,7 +127,9 @@ function tripleFlange(t: number, dip: number, round = false, gate = false): [num
  * Y はフープの断面の高さ（ヘッド面から外へ正、胴側へ負）
  */
 const GATE_Y0 = -0.0055, GATE_Y1 = -0.002, GATE_HALF = 0.025;
-type Gate = { centers: number[]; half: number };
+/** ダイキャストのスネアゲート（TAMA Starclassic の販売写真で、ストレイナーの下の壁に窓がある）。壁の外面の上の縁から棚までの間 */
+const DC_GATE_Y0 = -0.0088, DC_GATE_Y1 = -0.0032;
+type Gate = { centers: number[]; half: number; y0: number; y1: number };
 
 /**
  * フープを周に沿って作る。断面 profAt(s) は、いちばん近いボルトからの周方向の距離 s（ボルトの軸の半径で測る）で変わる。
@@ -188,8 +191,8 @@ function sweepHoop(R: number, y0: number, side: 1 | -1, rodAngles: number[], rep
   if (gate) {
     const p0 = profAt(1);
     for (let i = 0; i < np - 1; i++) {
-      if (p0[i][1] === GATE_Y0 && p0[i + 1][1] === GATE_Y1) gi = i;
-      if (p0[i][1] === GATE_Y1 && p0[i + 1][1] === GATE_Y0) go = i;
+      if (p0[i][1] === gate.y0 && p0[i + 1][1] === gate.y1) gi = i;
+      if (p0[i][1] === gate.y1 && p0[i + 1][1] === gate.y0) go = i;
     }
   }
   const inGate = (j: number) => gi >= 0 && gateDist(((j < angs.length ? angs[j] : TAU) + (j + 1 < angs.length ? angs[j + 1] : TAU)) / 2) < gate!.half - 1e-6;
@@ -246,7 +249,7 @@ function bump(s: number, flat: number, taper: number, linear = false) {
 
 /** トリプルフランジのフープ（ボルトの所だけ外へ平らに張り出す耳、ほかはシェルに沿って下へ曲がる帯） */
 function tripleFlangeHoop(R: number, y0: number, side: 1 | -1, t: number, rodAngles: number[], rep: number, round: boolean, gateAt?: number[]) {
-  const gate = gateAt?.length ? { centers: gateAt, half: GATE_HALF / (R + 0.007) } : undefined;
+  const gate = gateAt?.length ? { centers: gateAt, half: GATE_HALF / (R + 0.007), y0: GATE_Y0, y1: GATE_Y1 } : undefined;
   return sweepHoop(R, y0, side, rodAngles, rep, (s) => tripleFlange(t, bump(s, 0.0055, 0.0095), round, !!gate), 0.0115, gate);
 }
 
@@ -258,7 +261,7 @@ export const DIECAST_SEAT = 0.0125;
  * 上の縁は外へ丸く張り出し、下には途切れない低い棚があり、ボルトの所だけ棚が耳として外へ張り出す。
  * ear = 耳の出かた（0〜1）、notch = ボルトの上の、上の縁の切り欠き（ドラムキーを通す。TAMA・Pearl）。寸法は目分量
  */
-function diecastProfile(ear: number, notch: number): [number, number][] {
+function diecastProfile(ear: number, notch: number, gate = false): [number, number][] {
   const wi = 0.004, wo = 0.0082, top = 0.0068, B = -0.0185;
   const lip = 0.0118 - (0.0118 - (wo + 0.0006)) * notch;   // 上の縁の先
   const shelfTop = -DIECAST_SEAT;
@@ -271,11 +274,15 @@ function diecastProfile(ear: number, notch: number): [number, number][] {
       pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
     }
   };
-  pts.push([wi, B + c], [wi, top - c]);
+  pts.push([wi, B + c]);
+  if (gate) pts.push([wi, DC_GATE_Y0], [wi, DC_GATE_Y1]);        // スネアゲートの窓の縁（壁の内面）
+  pts.push([wi, top - c]);
   arc(wi + c, top - c, c, Math.PI, Math.PI / 2);                 // 内側の上の角
   arc(lip - c, top - c, c, Math.PI / 2, -Math.PI / 2 * 0.6);     // 外側の上の角（丸い）
   pts.push([lip - 0.0008, 0.0032], [wo + 0.0012, 0.0012]);         // 上の縁の裏
-  pts.push([wo, -0.0005], [wo, shelfTop + c]);
+  pts.push([wo, -0.0005]);
+  if (gate) pts.push([wo, DC_GATE_Y1], [wo, DC_GATE_Y0]);        // 窓の縁（壁の外面）
+  pts.push([wo, shelfTop + c]);
   arc(wo + c, shelfTop + c, c, Math.PI, Math.PI * 1.5);          // 壁から棚へ
   pts.push([shelf - c, shelfTop]);
   arc(shelf - c, shelfTop - c, c, Math.PI / 2, 0);               // 棚の先の上の角
@@ -286,12 +293,14 @@ function diecastProfile(ear: number, notch: number): [number, number][] {
 }
 
 /** ダイキャストフープ。ear: 'round'（丸い耳: TAMA・Gretsch）か 'tri'（三角の耳: Pearl）、notch: 上の縁の切り欠き */
-function diecastHoop(R: number, y0: number, side: 1 | -1, rodAngles: number[], rep: number, ear: 'round' | 'tri', notch: boolean) {
+function diecastHoop(R: number, y0: number, side: 1 | -1, rodAngles: number[], rep: number, ear: 'round' | 'tri', notch: boolean, gateAt?: number[]) {
+  const gate = gateAt?.length ? { centers: gateAt, half: GATE_HALF / (R + 0.0082), y0: DC_GATE_Y0, y1: DC_GATE_Y1 } : undefined;
   return sweepHoop(R, y0, side, rodAngles, rep, (s) => diecastProfile(
     // 丸い耳は上から見て半円（s = 耳の半径 8mm で棚に戻る）、三角の耳は先へ向かってまっすぐ細くなる
     ear === 'tri' ? bump(s, 0.0015, 0.012, true) : Math.sqrt(Math.max(0, 1 - (s / 0.008) ** 2)),
     notch ? bump(s, 0.0035, 0.0065) : 0,
-  ), 0.013);
+    !!gate,
+  ), 0.013, gate);
 }
 
 /** ダイキャストフープの断面。厚い一枚の壁で、上端が外へ丸く張り出す（Gretsch は 4mm と公表）。 */
@@ -566,7 +575,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         const gateAt = isSnare && side === -1 ? [0, Math.PI] : undefined;
         bag.add(hoopMat, tripleFlangeHoop(R, y0, side, spec.steelT(item.diameter, item.kind), rodAngles, rep, !!spec.roundTop, gateAt));
       } else if (spec.hoop === 'diecast') {
-        bag.add(hoopMat, diecastHoop(R, y0, side, rodAngles, rep, spec.diecastEar ?? 'round', !!spec.diecastNotch));
+        bag.add(hoopMat, diecastHoop(R, y0, side, rodAngles, rep, spec.diecastEar ?? 'round', !!spec.diecastNotch, isSnare && side === -1 ? [0, Math.PI] : undefined));
       } else if (hasPart('hoop14_batter')) {
         // 断面は Blender のフープと同じなので形はコードで回し、素材（周方向の磨き目のラフネス）を Blender のフープから借りる。
         // 磨き目の細かさをそろえるため、UV の周方向を直径に比例して繰り返す（14" で 6 回 = Blender と同じ）
@@ -782,40 +791,58 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     bag.add(rubber, new THREE.CylinderGeometry(0.0034, 0.0034, 0.0006, 16).rotateZ(Math.PI / 2), ringM(badgeA, Rs + 0.0017, badgeY));
   });
 
-  if (glb) {
-    // MAG スロウオフ（0°）と 5 段階のバットプレート（180°）。原点 = 胴の表面で、ひもが留め具の下から出る高さ。
-    // DW の販売写真では、どちらも胴の下寄りにあり、透明のひもが真下へ下りてフープの壁の窓（スネアゲート）を通る
-    const clampY = -D + SNARE_GLB.clampAbove;
-    bag.add(partMaterial('strainer', kit.hardware), partGeometry('strainer'), ringM(0, Rs, clampY));
-    bag.add(partMaterial('buttplate', kit.hardware), partGeometry('buttplate'), ringM(Math.PI, Rs, clampY));
-    // 胴との間の黒いガスケット（どちらも写真で黒い板が見える）
-    bag.add(rubber, rbox(0.0024, 0.058, 0.036, 0.0008), ringM(0, Rs + 0.0007, clampY + 0.029));
-    bag.add(rubber, rbox(0.0024, 0.026, 0.062, 0.0008), ringM(Math.PI, Rs + 0.0007, clampY + 0.012));
-    // スナッピー: 細いコイルの線 20 本（DW TrueTone の標準は 20 本。コイルは焼き込んだ法線マップを繰り返す）と、真鍮の端板
+  // ストレイナー（0°）とバットプレート（180°）。メーカーごとに Blender で作った部品（strainers.ts）。
+  // 原点 = 胴の表面で、ひもが留め具の下から出る高さ。ひもは真下へ下りて、フープの壁の窓（スネアゲート）を通る
+  const st = isSnare ? STRAINERS[makerOf(kit)] : undefined;
+  const stGlb = !!st && hasPart(st.part) && hasPart(st.butt) && hasPart('coil_sample') && hasPart('snare_plate')
+    && D >= st.clampAbove + st.height + 0.008;
+  if (st && stGlb) {
+    const clampY = -D + st.clampAbove;
+    bag.add(partMaterial(st.part, kit.hardware), partGeometry(st.part), ringM(0, Rs, clampY));
+    bag.add(partMaterial(st.butt, kit.hardware), partGeometry(st.butt), ringM(Math.PI, Rs, clampY));
+    // 胴との間の黒いガスケット
+    for (const [a, g] of [[0, st.gasket], [Math.PI, st.buttGasket]] as const) {
+      bag.add(rubber, rbox(0.0024, g[1], g[0], 0.0008), ringM(a, Rs + 0.0007, clampY + g[2]));
+    }
+    // スナッピー: 細いコイルの線（本数はメーカーの公表値。コイルは焼き込んだ法線マップを繰り返す）と端板
     const px = R * 0.86;
     const wireLen = 2 * px - 0.012;
+    const bandW = ((st.strands - 1) * 0.044) / 19;
     const coil = partMaterial('coil_sample', undefined, wireLen / SNARE_GLB.coilPitch);
     bag.fine(() => {
-      for (let k = 0; k < 20; k++) {
-        const z = (k / 19 - 0.5) * 0.044;
+      for (let k = 0; k < st.strands; k++) {
+        const z = (k / (st.strands - 1) - 0.5) * bandW;
         const wire = new THREE.CylinderGeometry(SNARE_GLB.coilRadius, SNARE_GLB.coilRadius, wireLen, 8, 1, true);
         wire.rotateZ(Math.PI / 2);
         wire.translate(0, -D - 0.0023, z); // 裏ヘッドにほぼ接する
         bag.add(coil, wire);
       }
     });
-    // DW の端板は真鍮（"brass end clips"、DW の TrueTone の公式ページ）
-    const plateMat = partMaterial('snare_plate', 'gold');
-    const strapMat = strapMaterial();
-    const gateY = -D - (GATE_Y0 + GATE_Y1) / 2;
+    const plateMat = partMaterial('snare_plate', st.brassPlate ? 'gold' : kit.hardware);
+    const plateScale = Math.max(1, (bandW + 0.008) / 0.052);
+    // ひもが窓を通る高さ（スネアゲートの窓の中ほど）
+    const gate = spec.hoop === 'diecast' ? [DC_GATE_Y0, DC_GATE_Y1] : [GATE_Y0, GATE_Y1];
+    const gateY = -D - (gate[0] + gate[1]) / 2;
+    const strapMat = st.strap === 'clear' ? strapMaterial() : st.strap === 'black' ? rubber : cordMaterial();
     for (const s of [1, -1]) {
       const m = new THREE.Matrix4().makeTranslation(s * px, -D - 0.0038, 0);
       if (s < 0) m.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+      m.multiply(new THREE.Matrix4().makeScale(1, 1, plateScale));
       bag.add(plateMat, partGeometry('snare_plate'), m);
-      // 透明のひも: 留め具から真下へ → スネアゲートの窓を通って中へ → フープの内側を下りて → 端板へ
-      const sx = Rs + (s > 0 ? SNARE_GLB.strainerStrapX : SNARE_GLB.buttStrapX);
+      // 留め具から真下へ → スネアゲートの窓を通って中へ → フープの内側を下りて → 端板へ
+      const sx = Rs + (s > 0 ? st.strapX : st.buttStrapX);
       const pts = [v(s * sx, clampY, 0), v(s * sx, gateY, 0), v(s * (R + 0.0022), gateY, 0), v(s * (R + 0.0022), -D - 0.0047, 0), v(s * (px + 0.004), -D - 0.0047, 0)];
-      for (let k = 0; k < pts.length - 1; k++) bag.add(strapMat, plank(pts[k], pts[k + 1], 0.012, 0.0005));
+      for (let k = 0; k < pts.length - 1; k++) {
+        if (st.strap === 'cord') {
+          // YAMAHA は 2 本の細いコード
+          for (const dz of [-0.004, 0.004]) {
+            const p0 = pts[k].clone().setZ(dz), p1 = pts[k + 1].clone().setZ(dz);
+            bag.add(strapMat, plank(p0, p1, 0.0014, 0.0014));
+          }
+        } else {
+          bag.add(strapMat, plank(pts[k], pts[k + 1], 0.012, 0.0005));
+        }
+      }
     }
   } else if (isSnare) {
     // ストレイナー（レバーとノブ付き）/ バットプレート

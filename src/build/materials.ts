@@ -524,6 +524,11 @@ export function strapMaterial() {
   }));
 }
 
+/** スナッピーのコード（YAMAHA の写真では白っぽい細いコード） */
+export function cordMaterial() {
+  return cached('cord', () => new THREE.MeshStandardMaterial({ name: 'cord', color: '#e6e2d8', roughness: 0.85 }));
+}
+
 export function rubberMaterial() {
   return cached('rubber', () => new THREE.MeshPhysicalMaterial({ color: '#101010', roughness: 0.8, sheen: 0.5, sheenRoughness: 0.8, sheenColor: new THREE.Color('#2c2c2c') }));
 }
