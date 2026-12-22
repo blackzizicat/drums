@@ -120,7 +120,7 @@ export class UI {
   // ───────── 編集ビュー ─────────
   showEdit(item: KitItem, kit: Kit) {
     this.closeOverlay();
-    this.hint('パーツをドラッグして移動');
+    this.hint('ドラッグで視点を回転・長押ししてからドラッグでパーツを移動');
     this.left.className = 'col left panel';
     this.right.className = 'col right panel';
     this.right.replaceChildren();

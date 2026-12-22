@@ -156,6 +156,8 @@ export class Stage {
   onTap: (raycaster: THREE.Raycaster) => void = () => {};
   /** 指を置いた位置がドラッグできるパーツなら、その掴んだ点を返す */
   dragStart: (raycaster: THREE.Raycaster) => THREE.Vector3 | null = () => null;
+  /** パーツを掴んだ（true）・離した（false）とき */
+  onDragArm: (on: boolean) => void = () => {};
   /** 掴んだ点からの床方向の移動量（メートル） */
   onDragMove: (dx: number, dz: number) => void = () => {};
   onDragEnd: () => void = () => {};
@@ -403,18 +405,45 @@ export class Stage {
       return this.raycaster;
     };
 
-    // パーツのドラッグ移動。カメラ操作より先に受け取り、掴めたらカメラには渡さない。
-    let drag: { id: number; plane: THREE.Plane; origin: THREE.Vector3 } | null = null;
+    // パーツのドラッグ移動。ふつうのドラッグはいつも視点の回転にする（選んだパーツの上からでも）。
+    // パーツを動かすのは、選んだパーツを長押し（約 0.35 秒、ほぼ動かさない）してから、
+    // または Shift / Alt を押しながらドラッグしたときだけ（かつやさんの指摘: 視点を回そうとしたらバスドラムが動いた）
+    let drag: { id: number; plane: THREE.Plane; origin: THREE.Vector3; orbit: boolean } | null = null;
+    let pending: { id: number; x: number; y: number; timer: number; grab: THREE.Vector3 } | null = null;
+    const HOLD_MS = 350, HOLD_SLOP = 6;
+    const begin = (id: number, grab: THREE.Vector3, orbit: boolean) => {
+      // 掴んだ高さの水平面上を滑らせる。視点の操作はドラッグの間だけ止める
+      drag = { id, plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -grab.y), origin: grab, orbit };
+      this.controls.enabled = false;
+      try { el.setPointerCapture(id); } catch { /* 指がもう離れている */ }
+      el.style.cursor = 'grabbing';
+      navigator.vibrate?.(12);
+      this.onDragArm(true);
+    };
+    const cancelPending = () => {
+      if (pending) clearTimeout(pending.timer);
+      pending = null;
+    };
     el.addEventListener('pointerdown', (e) => {
-      if (drag || touches > 0 || this.fly) return;
+      if (drag || pending || touches > 0 || this.fly) return;
       const grab = this.dragStart(aim(e));
       if (!grab) return;
-      e.stopImmediatePropagation();
-      el.setPointerCapture(e.pointerId);
-      // 掴んだ高さの水平面上を滑らせる
-      drag = { id: e.pointerId, plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -grab.y), origin: grab };
+      if (e.shiftKey || e.altKey) {
+        e.stopImmediatePropagation();
+        begin(e.pointerId, grab, false);
+        return;
+      }
+      // 視点の回転はそのまま始める。指を動かさずに待てば、パーツを掴む
+      const id = e.pointerId;
+      pending = { id, x: e.clientX, y: e.clientY, grab, timer: window.setTimeout(() => {
+        if (!pending || pending.id !== id) return;
+        const g = pending.grab;
+        pending = null;
+        if (touches === 1) begin(id, g, true);
+      }, HOLD_MS) };
     }, { capture: true });
     el.addEventListener('pointermove', (e) => {
+      if (pending && e.pointerId === pending.id && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > HOLD_SLOP) cancelPending();
       if (!drag || e.pointerId !== drag.id) return;
       e.stopImmediatePropagation();
       const ray = aim(e).ray;
@@ -423,9 +452,14 @@ export class Stage {
       if (p) this.onDragMove(p.x - drag.origin.x, p.z - drag.origin.z);
     }, { capture: true });
     const drop = (e: PointerEvent) => {
+      if (pending && e.pointerId === pending.id) cancelPending();
       if (!drag || e.pointerId !== drag.id) return;
-      e.stopImmediatePropagation();
+      // 長押しで掴んだときは視点の操作も指を置いたのを知っているので、離したことも伝える（伝えないと指が残ったままになる）
+      if (!drag.orbit) e.stopImmediatePropagation();
       drag = null;
+      this.controls.enabled = true;
+      el.style.cursor = '';
+      this.onDragArm(false);
       this.onDragEnd();
     };
     el.addEventListener('pointerup', drop, { capture: true });
