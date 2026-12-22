@@ -23,7 +23,9 @@ const PARTS = new Map<string, Part>();
 /** GLB の寸法の決まりごと（blender/snare_dw.py と同じ値） */
 export const SNARE_GLB = {
   flangeTop: 0.0185 - 0.0023, // ヘッド面から下フランジの上面（ワッシャーの座面）まで
-  strapY: 0.003, // ヘッド面から外側へ、スナッピーのひもの高さ
+  clampAbove: 0.030, // 胴の下端から、ストレイナー・バットプレートのひもの出口まで（DW の販売写真から目分量）
+  strainerStrapX: 0.031, // 胴の表面から、ストレイナーを出たひもまで（snare_dw.py の ST_STRAP_X）
+  buttStrapX: 0.0215, // 同じくバットプレート（BP_STRAP_X）
   lugHeight: 0.048,
   threadPitch: 0.0008,
   coilPitch: 0.0003,

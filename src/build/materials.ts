@@ -517,6 +517,13 @@ export function badgeMaterial() {
   return cached('badge', () => new THREE.MeshStandardMaterial({ color: '#d9d4c6', metalness: 1, roughness: 0.42 }));
 }
 
+/** スナッピーのひも（透明の樹脂。DW の販売写真） */
+export function strapMaterial() {
+  return cached('strap', () => new THREE.MeshPhysicalMaterial({
+    name: 'strap', color: '#f4f6f4', roughness: 0.3, transmission: 0.85, thickness: 0.0005, ior: 1.49,
+  }));
+}
+
 export function rubberMaterial() {
   return cached('rubber', () => new THREE.MeshPhysicalMaterial({ color: '#101010', roughness: 0.8, sheen: 0.5, sheenRoughness: 0.8, sheenColor: new THREE.Color('#2c2c2c') }));
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { INCH, type DrumItem, type DrumKind, type Kit, type ShellFinish } from '../model';
 import { Bag, plank, ringM, v } from './geo';
 import { makerSpec, tomArmAttach, type LugStyle } from './makers';
@@ -9,7 +10,7 @@ import { KICK_GLB, SNARE_GLB, hasPart, hasParts, partGeometry, partMaterial, par
 import { SHELL_TILE } from './materials';
 import {
   badgeMaterial, dotMaterial, feltMaterial, hardwareMaterial, headMaterial, innerShellMaterial, rubberMaterial,
-  shellMaterial, snareMetalMaterial, snareWireMaterial,
+  shellMaterial, snareMetalMaterial, snareWireMaterial, strapMaterial,
 } from './materials';
 
 export function lugCount(kind: DrumKind, diameter: number, kit?: Kit) {
@@ -69,7 +70,7 @@ export const TRUE_HOOP_SEAT = 0.0127;
  * ボルトの所（dip = 1）だけ外へ平らに張り出してボルトの座（耳）になる。間は斜めにつながる。
  * 点の数は dip によらず同じ（周に沿って混ぜるため）。寸法は写真からの目分量
  */
-function tripleFlange(t: number, dip: number, round = false): [number, number][] {
+function tripleFlange(t: number, dip: number, round = false, gate = false): [number, number][] {
   const wi = 0.004, wo = wi + t;
   // DW True Hoop は上の縁が「完全に丸い」（販売店の DW の説明文）。折り返しを詰めて短くし、丸い玉縁に近づける
   const ri = round ? 0.0003 : 0.0008, drop = round ? 0.0022 : 0.004, flare = round ? 0 : 0.0003;
@@ -79,7 +80,10 @@ function tripleFlange(t: number, dip: number, round = false): [number, number][]
   const out = lerp(wo + 0.0028, 0.0155);       // 段（耳）の先。ボルトの軸は R から 0.0105
   const yl = lerp(-0.0082, -TRUE_HOOP_SEAT);   // 段（耳）の上面
   const fr = 0.0011, fo = 0.0009, n = 12, m = 8;
-  const pts: [number, number][] = [[wi + 0.0006, yl - t - fr * 0.6], [wi, yl - t + fr * 0.2], [wi, cz]];
+  const pts: [number, number][] = [[wi + 0.0006, yl - t - fr * 0.6], [wi, yl - t + fr * 0.2]];
+  // スネアゲートの窓の上下の縁（壁の内面）。窓のある所もない所も同じ点の数にする
+  if (gate) pts.push([wi, GATE_Y0], [wi, GATE_Y1]);
+  pts.push([wi, cz]);
   // 上の縁（外側の面）
   for (let k = 1; k <= n; k++) {
     const th = Math.PI - (Math.PI * k) / n;
@@ -91,7 +95,8 @@ function tripleFlange(t: number, dip: number, round = false): [number, number][]
     const th = (Math.PI * k) / n;
     pts.push([cx + ri * Math.cos(th), cz + ri * Math.sin(th)]);
   }
-  // 壁の外面を下りて、外へ丸く折れる
+  // 壁の外面を下りて（スネアゲートの窓の縁を通り）、外へ丸く折れる
+  if (gate) pts.push([wo, GATE_Y1], [wo, GATE_Y0]);
   for (let k = 0; k <= 4; k++) {
     const th = Math.PI - (Math.PI / 2) * (k / 4);
     pts.push([wo + fr + fr * Math.cos(th), yl + fr - fr * Math.sin(th)]);
@@ -116,11 +121,19 @@ function tripleFlange(t: number, dip: number, round = false): [number, number][]
 }
 
 /**
+ * スネアゲート（スナッピー側のフープの壁に開いた窓。ひもがここを通って中へ入る）。DW Collector's の販売写真で、
+ * ストレイナーとバットプレートの真下の壁に横長の窓がある。幅 50mm・高さ 3.5mm は写真からの目分量。
+ * Y はフープの断面の高さ（ヘッド面から外へ正、胴側へ負）
+ */
+const GATE_Y0 = -0.0055, GATE_Y1 = -0.002, GATE_HALF = 0.025;
+type Gate = { centers: number[]; half: number };
+
+/**
  * フープを周に沿って作る。断面 profAt(s) は、いちばん近いボルトからの周方向の距離 s（ボルトの軸の半径で測る）で変わる。
  * 角度はボルトの近く（|s| < win）だけ細かく刻む（耳やくぼみの形を出すため）。UV の u は周方向（磨き目の向き）
  */
 function sweepHoop(R: number, y0: number, side: 1 | -1, rodAngles: number[], rep: number,
-  profAt: (s: number) => [number, number][], win: number) {
+  profAt: (s: number) => [number, number][], win: number, gate?: Gate) {
   const rr = R + 0.0105;
   const TAU = Math.PI * 2;
   const set = new Set<number>();
@@ -128,6 +141,19 @@ function sweepHoop(R: number, y0: number, side: 1 | -1, rodAngles: number[], rep
   for (let i = 0; i < coarse; i++) set.add((i / coarse) * TAU);
   for (const a of rodAngles) {
     for (let k = -16; k <= 16; k++) set.add((((a + ((k / 16) * win) / rr) % TAU) + TAU) % TAU);
+  }
+  const norm = (a: number) => ((a % TAU) + TAU) % TAU;
+  const gateDist = (phi: number) => {
+    let best = Infinity;
+    for (const c of gate?.centers ?? []) {
+      let d = Math.abs(norm(phi) - norm(c));
+      if (d > Math.PI) d = TAU - d;
+      best = Math.min(best, d);
+    }
+    return best;
+  };
+  if (gate) {
+    for (const c of gate.centers) for (let k = -8; k <= 8; k++) set.add(norm(c + (k / 8) * gate.half));
   }
   const angs = [...set].sort((p, q) => p - q);
   const sAt = (phi: number) => {
@@ -157,11 +183,42 @@ function sweepHoop(R: number, y0: number, side: 1 | -1, rodAngles: number[], rep
       uv[o * 2 + 1] = i / np;
     }
   }
+  // スネアゲート: 窓の範囲の壁（内面・外面）の面を抜き、窓の上下と両脇の面を別に足す
+  let gi = -1, go = -1;
+  if (gate) {
+    const p0 = profAt(1);
+    for (let i = 0; i < np - 1; i++) {
+      if (p0[i][1] === GATE_Y0 && p0[i + 1][1] === GATE_Y1) gi = i;
+      if (p0[i][1] === GATE_Y1 && p0[i + 1][1] === GATE_Y0) go = i;
+    }
+  }
+  const inGate = (j: number) => gi >= 0 && gateDist(((j < angs.length ? angs[j] : TAU) + (j + 1 < angs.length ? angs[j + 1] : TAU)) / 2) < gate!.half - 1e-6;
   const idx: number[] = [];
   for (let j = 0; j < cols - 1; j++) {
+    const cut = inGate(j);
     for (let i = 0; i < np; i++) {
+      if (cut && (i === gi || i === go)) continue;
       const a = j * (np + 1) + i, b = a + 1, c2 = a + (np + 1), d = c2 + 1;
       if (side === 1) idx.push(a, c2, b, b, c2, d); else idx.push(a, b, c2, b, d, c2);
+    }
+  }
+  const extra: number[] = [];
+  if (gi >= 0) {
+    const P = (j: number, i: number) => new THREE.Vector3(pos[(j * (np + 1) + i) * 3], pos[(j * (np + 1) + i) * 3 + 1], pos[(j * (np + 1) + i) * 3 + 2]);
+    const quad = (q: THREE.Vector3[], want: THREE.Vector3) => {
+      const n = q[1].clone().sub(q[0]).cross(q[2].clone().sub(q[0]));
+      const o = n.dot(want) >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+      for (const k of o) extra.push(q[k].x, q[k].y, q[k].z);
+    };
+    const tangent = (phi: number) => new THREE.Vector3(-Math.sin(phi), 0, -Math.cos(phi));
+    for (let j = 0; j < cols - 1; j++) {
+      if (!inGate(j)) continue;
+      // 窓の上の縁（G1）と下の縁（G0）
+      quad([P(j, gi + 1), P(j + 1, gi + 1), P(j + 1, go), P(j, go)], new THREE.Vector3(0, -side, 0));
+      quad([P(j, gi), P(j + 1, gi), P(j + 1, go + 1), P(j, go + 1)], new THREE.Vector3(0, side, 0));
+      const phiA = j < angs.length ? angs[j] : TAU, phiB = j + 1 < angs.length ? angs[j + 1] : TAU;
+      if (j === 0 || !inGate(j - 1)) quad([P(j, gi), P(j, gi + 1), P(j, go), P(j, go + 1)], tangent(phiA));
+      if (j + 1 >= cols - 1 || !inGate(j + 1)) quad([P(j + 1, gi), P(j + 1, gi + 1), P(j + 1, go), P(j + 1, go + 1)], tangent(phiB).negate());
     }
   }
   const g = new THREE.BufferGeometry();
@@ -169,7 +226,14 @@ function sweepHoop(R: number, y0: number, side: 1 | -1, rodAngles: number[], rep
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
-  return g;
+  if (!extra.length) return g;
+  // 窓の縁は平らな面（隣の面と法線を平均しない）
+  const ng = g.toNonIndexed();
+  const jamb = new THREE.BufferGeometry();
+  jamb.setAttribute('position', new THREE.Float32BufferAttribute(extra, 3));
+  jamb.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((extra.length / 3) * 2).fill(0), 2));
+  jamb.computeVertexNormals();
+  return mergeGeometries([ng, jamb])!;
 }
 
 /** 0（s >= taper）〜 1（s <= flat）のなめらかな山 */
@@ -181,8 +245,9 @@ function bump(s: number, flat: number, taper: number, linear = false) {
 }
 
 /** トリプルフランジのフープ（ボルトの所だけ外へ平らに張り出す耳、ほかはシェルに沿って下へ曲がる帯） */
-function tripleFlangeHoop(R: number, y0: number, side: 1 | -1, t: number, rodAngles: number[], rep: number, round: boolean) {
-  return sweepHoop(R, y0, side, rodAngles, rep, (s) => tripleFlange(t, bump(s, 0.0055, 0.0095), round), 0.0115);
+function tripleFlangeHoop(R: number, y0: number, side: 1 | -1, t: number, rodAngles: number[], rep: number, round: boolean, gateAt?: number[]) {
+  const gate = gateAt?.length ? { centers: gateAt, half: GATE_HALF / (R + 0.007) } : undefined;
+  return sweepHoop(R, y0, side, rodAngles, rep, (s) => tripleFlange(t, bump(s, 0.0055, 0.0095), round, !!gate), 0.0115, gate);
 }
 
 /** ダイキャストフープのボルトの座（耳の上面）の、ヘッド面からの深さ */
@@ -394,6 +459,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const rubber = rubberMaterial();
   const felt = feltMaterial();
   const head = headMaterial(item.head, partTextures(item.head === 'dot' ? 'head_clear' : `head_${item.head}`));
+  const snareSideHead = isSnare ? headMaterial('clear', partTextures('head_clear')) : head;
   // シェルの塗装（Blender の画像があれば使う）
   const shellTex = (f: ShellFinish) => partTextures(`shell_${f}`);
   const glossTex = partTextures('shell_gloss');
@@ -465,7 +531,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     const skin = film(R - 0.0042, side === -1 ? port : undefined);
     skin.rotateX((-side * Math.PI) / 2);
     skin.translate(0, y0 + side * 0.0015, 0);
-    const skinMat = head;
+    // スネアの裏（スナッピー側）は薄い透明のヘッド（DW Collector's の販売写真で中が透けて見える）
+    const skinMat = isSnare && side === -1 ? snareSideHead : head;
     bag.add(skinMat, skin);
     // カラーの UV はヘッドの画像の外周（円の外 = 縁の色）を指すように、真上から見た位置で付ける
     const collar = lathe(R, y0, side, HEAD_COLLAR);
@@ -495,7 +562,9 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       const hoopMat = hasPart('hoop14_batter') ? partMaterial('hoop14_batter', kit.hardware) : metal;
       if (earHoop) {
         // トリプルフランジ（ボルトの所だけ下の縁が耳になるので、回転体ではなく周に沿って作る）
-        bag.add(hoopMat, tripleFlangeHoop(R, y0, side, spec.steelT(item.diameter, item.kind), rodAngles, rep, !!spec.roundTop));
+        // スネアのスナッピー側は、ストレイナー（0°）とバットプレート（180°）の下にスネアゲートの窓
+        const gateAt = isSnare && side === -1 ? [0, Math.PI] : undefined;
+        bag.add(hoopMat, tripleFlangeHoop(R, y0, side, spec.steelT(item.diameter, item.kind), rodAngles, rep, !!spec.roundTop, gateAt));
       } else if (spec.hoop === 'diecast') {
         bag.add(hoopMat, diecastHoop(R, y0, side, rodAngles, rep, spec.diecastEar ?? 'round', !!spec.diecastNotch));
       } else if (hasPart('hoop14_batter')) {
@@ -714,11 +783,15 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   });
 
   if (glb) {
-    // MAG スロウオフ（0°）と 5 段階のバットプレート（180°）。どちらも原点 = スナッピーのひもを留める点
-    const strapY = -D - SNARE_GLB.strapY;
-    bag.add(partMaterial('strainer', kit.hardware), partGeometry('strainer'), ringM(0, Rs, strapY));
-    bag.add(partMaterial('buttplate', kit.hardware), partGeometry('buttplate'), ringM(Math.PI, Rs, strapY));
-    // スナッピー: 細いコイルの線 20 本（コイルは焼き込んだ法線マップを繰り返す）と、両端の端板
+    // MAG スロウオフ（0°）と 5 段階のバットプレート（180°）。原点 = 胴の表面で、ひもが留め具の下から出る高さ。
+    // DW の販売写真では、どちらも胴の下寄りにあり、透明のひもが真下へ下りてフープの壁の窓（スネアゲート）を通る
+    const clampY = -D + SNARE_GLB.clampAbove;
+    bag.add(partMaterial('strainer', kit.hardware), partGeometry('strainer'), ringM(0, Rs, clampY));
+    bag.add(partMaterial('buttplate', kit.hardware), partGeometry('buttplate'), ringM(Math.PI, Rs, clampY));
+    // 胴との間の黒いガスケット（どちらも写真で黒い板が見える）
+    bag.add(rubber, rbox(0.0024, 0.058, 0.036, 0.0008), ringM(0, Rs + 0.0007, clampY + 0.029));
+    bag.add(rubber, rbox(0.0024, 0.026, 0.062, 0.0008), ringM(Math.PI, Rs + 0.0007, clampY + 0.012));
+    // スナッピー: 細いコイルの線 20 本（DW TrueTone の標準は 20 本。コイルは焼き込んだ法線マップを繰り返す）と、真鍮の端板
     const px = R * 0.86;
     const wireLen = 2 * px - 0.012;
     const coil = partMaterial('coil_sample', undefined, wireLen / SNARE_GLB.coilPitch);
@@ -731,13 +804,18 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
         bag.add(coil, wire);
       }
     });
-    const plateMat = partMaterial('snare_plate', kit.hardware);
+    // DW の端板は真鍮（"brass end clips"、DW の TrueTone の公式ページ）
+    const plateMat = partMaterial('snare_plate', 'gold');
+    const strapMat = strapMaterial();
+    const gateY = -D - (GATE_Y0 + GATE_Y1) / 2;
     for (const s of [1, -1]) {
       const m = new THREE.Matrix4().makeTranslation(s * px, -D - 0.0038, 0);
       if (s < 0) m.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
       bag.add(plateMat, partGeometry('snare_plate'), m);
-      // ひも: 端板の外端から、フープのスネアゲートをくぐって留め具へ
-      bag.add(rubber, plank(v(s * (px + 0.004), -D - 0.0047, 0), v(s * (Rs + 0.02), strapY, 0), 0.012, 0.0006));
+      // 透明のひも: 留め具から真下へ → スネアゲートの窓を通って中へ → フープの内側を下りて → 端板へ
+      const sx = Rs + (s > 0 ? SNARE_GLB.strainerStrapX : SNARE_GLB.buttStrapX);
+      const pts = [v(s * sx, clampY, 0), v(s * sx, gateY, 0), v(s * (R + 0.0022), gateY, 0), v(s * (R + 0.0022), -D - 0.0047, 0), v(s * (px + 0.004), -D - 0.0047, 0)];
+      for (let k = 0; k < pts.length - 1; k++) bag.add(strapMat, plank(pts[k], pts[k + 1], 0.012, 0.0005));
     }
   } else if (isSnare) {
     // ストレイナー（レバーとノブ付き）/ バットプレート

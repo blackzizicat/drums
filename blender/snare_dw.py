@@ -60,6 +60,8 @@ THREAD_PITCH = 0.0008        # M5 並目
 COIL_PITCH = 0.0003          # スナッピーの線径（密着巻き）
 COIL_R = 0.0007
 STRAP_Z = -0.003             # ヘッド面から見た、スナッピーのひもの高さ（外側が負）
+CLAMP_Z = 0.030              # 胴の下端から、ストレイナー・バットプレートのひもの出口までの高さ
+ST_STRAP_X, BP_STRAP_X = 0.031, 0.0215  # 胴の表面から、留め具を出たひもまで
 
 
 # ───────────────────────── 基本 ─────────────────────────
@@ -602,71 +604,122 @@ def thumb_knob(name, center, axis, coll):
     return k
 
 
+def knurl_x(name, center, radius, length, coll, teeth=36):
+    """軸が X のローレット付きつまみ（両端を少し面取り）"""
+    k = star_prism(name, (0, 0, 0), radius, radius * 0.93, teeth, length, coll=coll)
+    m = k.modifiers.new('bevel', 'BEVEL')
+    m.width = radius * 0.12
+    m.segments = 2
+    m.limit_method = 'ANGLE'
+    m.angle_limit = math.radians(60)
+    apply_mods(k)
+    k.data.transform(Matrix.Translation(center) @ Matrix.Rotation(math.pi / 2, 4, 'Y'))
+    return k
+
+
+def square_bolt(name, center, size, height, coll):
+    """X 向きの角頭ボルト（ひもを挟むバーの留めネジ）"""
+    return box(name, (center[0] + height / 2, center[1], center[2]), (height, size, size), bevel=size * 0.22, seg=3, coll=coll)
+
+
 def build_strainer(coll):
-    """MAG スロウオフ。原点 = スナッピーのひもの位置（ヘッド面の少し外）。本体は上（胴側）"""
-    zb = 0.036   # 本体の下端
-    body = [
-        box('st_pad', (0.001, 0, zb + 0.026), (0.002, 0.024, 0.054), bevel=0.003, seg=4, coll=coll),
-        box('st_body', (0.0095, 0, zb + 0.026), (0.0175, 0.021, 0.050), bevel=0.0075, seg=8, coll=coll),
-        # 胴の表面から張り出した、スライダーの通る筒
-        box('st_guide', (0.0195, 0, zb + 0.010), (0.009, 0.012, 0.024), bevel=0.0042, seg=6, coll=coll),
-        # スライダー（ひも側へ下りる棒）
-        box('st_bar', (0.0222, 0, 0.018), (0.0052, 0.0075, 0.030), bevel=0.0012, seg=3, coll=coll),
-    ]
-    blk, neck = clamp_block('st', coll)
-    body += [blk, neck]
-    # 上の張り調整ノブを受ける首
-    body.append(cylinder('st_boss', (0.0105, 0, zb + 0.052), 0.0048, 0.006, seg=32, coll=coll))
-    hi_body = join(body, 'st_body_hi')
-    remesh(hi_body, 0.00016, smooth_iter=5)
+    """MAG スロウオフ（DW の販売写真を手本）。原点 = 胴の表面で、ひもが留め具の下から出る高さ。+X = 外、+Z = 打面側。
+    ・胴に留まる台（裏に黒いガスケット。ガスケットはアプリ側で付ける）と、その両脇の三角の側板
+    ・前に倒れる取っ手: 上が半円の板で、窓の中に横向き（軸が外向き）のローレットの張り調整つまみ
+    ・窓の下に、角頭ボルト 2 本でひもを挟むバー、いちばん下に蝶番の 2 つの筒
+    寸法: 取り付け穴の間隔 1 1/4"（販売店の記載）。全体の幅・高さは販売写真の比率からの目分量（幅 34mm、高さ約 70mm）"""
+    parts = []
+    # 台（胴に留まる箱）と三角の側板
+    parts.append(box('st_base', (0.011, 0, 0.030), (0.020, 0.028, 0.050), bevel=0.003, seg=3, coll=coll))
+    for y in (-0.0158, 0.0158):
+        bm = bmesh.new()
+        pts = [(0.0015, 0.058), (0.015, 0.058), (0.030, 0.000), (0.028, -0.009), (0.020, -0.012), (0.0015, 0.012)]
+        lo_v = [bm.verts.new((x, y - 0.0013, z)) for x, z in pts]
+        hi_v = [bm.verts.new((x, y + 0.0013, z)) for x, z in pts]
+        bm.faces.new(lo_v[::-1]); bm.faces.new(hi_v)
+        for i in range(len(pts)):
+            j = (i + 1) % len(pts)
+            bm.faces.new((lo_v[i], lo_v[j], hi_v[j], hi_v[i]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        side = mesh_obj('st_cheek', bm, coll)
+        m = side.modifiers.new('bevel', 'BEVEL'); m.width = 0.0009; m.segments = 2; m.limit_method = 'NONE'
+        apply_mods(side)
+        parts.append(side)
+        parts.append(cylinder('st_pin', (0.0235, y, -0.0055), 0.0016, 0.0034, axis='Y', seg=20, coll=coll))
+    # 取っ手の板（上が半円）と窓
+    plate = box('st_plate', (0.026, 0, 0.0205), (0.006, 0.034, 0.045), bevel=0.0012, seg=2, coll=coll)
+    arch = cylinder('st_arch', (0.026, 0, 0.043), 0.017, 0.006, axis='X', seg=64, coll=coll, bevel=0.0012)
+    boolean(plate, arch, 'UNION')
+    win = box('st_win', (0.026, 0, 0.036), (0.02, 0.019, 0.023), bevel=0.0045, seg=4, coll=coll)
+    boolean(plate, win)
+    parts.append(plate)
+    # 窓の奥の、つまみの軸を受ける台
+    parts.append(box('st_boss', (0.020, 0, 0.036), (0.006, 0.012, 0.012), bevel=0.002, seg=2, coll=coll))
+    # ひもを挟むバー（両端が丸い）と、バーの中の溝
+    bar = box('st_bar', (0.0325, 0, 0.0065), (0.007, 0.040, 0.013), bevel=0.0028, seg=4, coll=coll)
+    groove = box('st_groove', (0.0365, 0, 0.0095), (0.002, 0.026, 0.0012), coll=coll)
+    boolean(bar, groove)
+    parts.append(bar)
+    # 蝶番の 2 つの筒（ひもは間から下へ出る）
+    for y in (-0.0105, 0.0105):
+        parts.append(cylinder('st_knuckle', (0.0255, y, -0.0055), 0.0045, 0.0075, axis='Y', seg=32, coll=coll, bevel=0.0008))
+    hi_body = join(parts, 'st_body_hi')
+    remesh(hi_body, 0.00016, smooth_iter=3)
 
-    # レバー（+Y の側面。上が支点で、下へ倒れている状態 = スナッピーが張られている）
-    lever = [
-        cylinder('lv_pivot', (0.0105, 0.0125, zb + 0.040), 0.0052, 0.0045, axis='Y', seg=32, coll=coll),
-        box('lv_arm', (0.0115, 0.0128, zb + 0.020), (0.0072, 0.0036, 0.042), bevel=0.0016, seg=3, coll=coll),
-        box('lv_tip', (0.0125, 0.0135, zb - 0.002), (0.011, 0.005, 0.010), bevel=0.0024, seg=4, coll=coll),
-    ]
-    hi_lever = join(lever, 'st_lever_hi')
-    remesh(hi_lever, 0.00014, smooth_iter=4)
+    # 張り調整つまみ（軸が外向き）と、先の六角ナット・ネジ
+    knob = knurl_x('st_knob', (0.0305, 0, 0.036), 0.0066, 0.011, coll)
+    nut = cylinder('st_nut', (0.0377, 0, 0.036), 0.0034, 0.0034, axis='X', seg=6, coll=coll, bevel=0.0004)
+    rod = cylinder('st_rod', (0.041, 0, 0.036), 0.0016, 0.004, axis='X', seg=16, coll=coll)
+    smooth(knob, 35); smooth(nut, 35); smooth(rod, 35)
+    bolts = [square_bolt(f'st_bolt{k}', (0.036, y, 0.0065), 0.0042, 0.0035, coll) for k, y in enumerate((-0.0148, 0.0148))]
+    for o in bolts:
+        smooth(o, 35)
 
-    knob = thumb_knob('st_knob', (0.0105, 0, zb + 0.0575), 'Z', coll)
-    rod = cylinder('st_rod', (0.0105, 0, zb + 0.0545), 0.0018, 0.004, seg=20, coll=coll)
-    hi_knob = join([knob, rod], 'st_knob_hi')
-    smooth(hi_knob, 35)
-    screw = thumb_knob('st_thumb', (0.0385, 0, 0), 'X', coll)
-    smooth(screw, 35)
-
-    lows = [decimated_copy(hi_body, 2600, 'st_body_lo'), decimated_copy(hi_lever, 700, 'st_lever_lo')]
-    k2 = hi_knob.copy(); k2.data = hi_knob.data.copy(); coll.objects.link(k2)
-    s2 = screw.copy(); s2.data = screw.data.copy(); coll.objects.link(s2)
-    lo = join(lows + [k2, s2], 'strainer')
-    hi = join([hi_body, hi_lever, hi_knob, screw], 'strainer_high')
+    low_body = decimated_copy(hi_body, 3600, 'st_body_lo')
+    extras = [knob, nut, rod] + bolts
+    copies = []
+    for o in extras:
+        c = o.copy(); c.data = o.data.copy(); coll.objects.link(c); copies.append(c)
+    lo = join([low_body] + copies, 'strainer')
+    hi = join([hi_body] + extras, 'strainer_high')
     return lo, hi
 
 
 def build_buttplate(coll):
-    """5 段階のバットプレート。下へ伸びる板に 5 つの穴があり、ひもを挟むブロックの高さを選べる"""
-    zb = 0.044
+    """5 段階のバットプレート（DW の販売写真を手本）。横長の台の両端に丸い端、前にひもを挟むバー（ネジ 2 本）、
+    上に段数を選ぶ玉付きのレバー。原点 = 胴の表面で、ひもがバーの下から出る高さ。寸法は写真からの目分量（幅 56mm）"""
     parts = [
-        box('bp_pad', (0.001, 0, zb + 0.017), (0.002, 0.022, 0.038), bevel=0.003, seg=4, coll=coll),
-        box('bp_body', (0.0085, 0, zb + 0.017), (0.0155, 0.019, 0.034), bevel=0.0065, seg=8, coll=coll),
-        box('bp_arm', (0.0205, 0, zb + 0.006), (0.0095, 0.012, 0.012), bevel=0.0025, seg=4, coll=coll),
-        box('bp_bar', (0.0222, 0, 0.026), (0.0052, 0.010, 0.046), bevel=0.0012, seg=3, coll=coll),
+        box('bp_body', (0.010, 0, 0.012), (0.018, 0.046, 0.024), bevel=0.004, seg=4, coll=coll),
     ]
-    blk, neck = clamp_block('bp', coll)
-    parts += [blk, neck]
-    hi = join(parts, 'bp_hi')
-    # 段数を選ぶ 5 つの穴（いちばん下の穴にブロックを留めている）
-    for k in range(5):
-        c = cylinder(f'bp_hole{k}', (0.0222, 0, 0.0115 + k * 0.0062), 0.0012, 0.02, axis='X', seg=20, coll=coll)
-        boolean(hi, c)
-    remesh(hi, 0.00014, smooth_iter=5)
-    screw = thumb_knob('bp_thumb', (0.0385, 0, 0), 'X', coll)
-    smooth(screw, 35)
-    lo_body = decimated_copy(hi, 2200, 'bp_lo')
-    s2 = screw.copy(); s2.data = screw.data.copy(); coll.objects.link(s2)
-    lo = join([lo_body, s2], 'buttplate')
-    hi = join([hi, screw], 'buttplate_high')
+    for y in (-0.025, 0.025):
+        parts.append(cylinder('bp_cap', (0.011, y, 0.012), 0.0115, 0.006, axis='Y', seg=48, coll=coll, bevel=0.0015))
+    # レバーの通る溝のある上面の台
+    parts.append(box('bp_top', (0.012, -0.004, 0.0245), (0.012, 0.016, 0.004), bevel=0.0015, seg=2, coll=coll))
+    bar = box('bp_bar', (0.0215, 0, 0.0075), (0.006, 0.036, 0.012), bevel=0.0024, seg=4, coll=coll)
+    parts.append(bar)
+    hi_body = join(parts, 'bp_hi')
+    slot = box('bp_slot', (0.012, -0.004, 0.026), (0.003, 0.014, 0.004), bevel=0.0008, seg=2, coll=coll)
+    boolean(hi_body, slot)
+    remesh(hi_body, 0.00015, smooth_iter=3)
+    # 丸頭のネジ 2 本と、玉付きのレバー
+    screws = []
+    for y in (-0.0115, 0.0115):
+        sc = cylinder('bp_screw', (0.0252, y, 0.0075), 0.0026, 0.0016, axis='X', seg=24, coll=coll, bevel=0.0006)
+        smooth(sc, 35); screws.append(sc)
+    rod = cylinder('bp_lever', (0.012, -0.004, 0.038), 0.0017, 0.026, seg=16, coll=coll)
+    ball = bpy.data.objects.new('bp_ball', bpy.data.meshes.new('bp_ball'))
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=12, radius=0.0038)
+    bmesh.ops.translate(bm, vec=(0.012, -0.004, 0.052), verts=bm.verts)
+    bm.to_mesh(ball.data); bm.free(); coll.objects.link(ball)
+    smooth(rod, 35); smooth(ball)
+    extras = screws + [rod, ball]
+    low = decimated_copy(hi_body, 2600, 'bp_lo')
+    copies = []
+    for o in extras:
+        c = o.copy(); c.data = o.data.copy(); coll.objects.link(c); copies.append(c)
+    lo = join([low] + copies, 'buttplate')
+    hi = join([hi_body] + extras, 'buttplate_high')
     return lo, hi
 
 
@@ -682,6 +735,9 @@ def build_snare_plate(coll):
     for y in (-0.012, 0.012):
         hi_parts.append(cylinder('sp_screw', (0.0035, y, -0.0011), 0.0019, 0.0010, seg=20, coll=coll, bevel=0.0003))
     hi = join(hi_parts, 'snare_plate_high')
+    # ひもを通す細長い穴（販売写真の真鍮の端板にある）
+    slot = box('sp_slot', (0.0036, 0, 0), (0.0026, 0.016, 0.004), bevel=0.0006, seg=2, coll=coll)
+    boolean(hi, slot)
     remesh(hi, 0.0001, smooth_iter=3)
     lo = decimated_copy(hi, 900, 'snare_plate')
     return lo, hi
@@ -836,8 +892,8 @@ def assemble(P, M, coll):
             code_cylinder(f'shank{i}{side}', 0.0025, z1 - z0, M['thread'], ring_m(a, RS + ROD_X, (z0 + z1) / 2), coll, THREAD_PITCH)
 
     # ストレイナー（0°）・バットプレート（180°）
-    place(P['strainer'], 'strainer', ring_m(0, RS, -D + STRAP_Z), coll)
-    place(P['buttplate'], 'buttplate', ring_m(math.pi, RS, -D + STRAP_Z), coll)
+    place(P['strainer'], 'strainer', ring_m(0, RS, -D + CLAMP_Z), coll)
+    place(P['buttplate'], 'buttplate', ring_m(math.pi, RS, -D + CLAMP_Z), coll)
     # スナッピー（20 本）と端板
     px = R * 0.86
     wire_len = 2 * px - 0.012
@@ -849,7 +905,10 @@ def assemble(P, M, coll):
     place(P['snare_plate'], 'plate_b', Matrix.Translation((-px, 0, -D - 0.0038)) @ Matrix.Rotation(math.pi, 4, 'Z'), coll)
     # ひも（端板の外端 → ゲートを通って → 留め具）
     for s in (1, -1):
-        strap(f'strap{s}', (s * (px + 0.004), 0, -D - 0.0047), (s * (RS + 0.020), 0, -D + STRAP_Z), 0.012, M['strap'], coll)
+        sx = RS + (ST_STRAP_X if s > 0 else BP_STRAP_X)
+        strap(f'strap{s}', (s * sx, 0, -D + CLAMP_Z), (s * sx, 0, -D + 0.004), 0.012, M['strap'], coll)
+        strap(f'strapb{s}', (s * sx, 0, -D + 0.004), (s * (R + 0.002), 0, -D + 0.004), 0.012, M['strap'], coll)
+        strap(f'strapc{s}', (s * (R + 0.002), 0, -D + 0.004), (s * (px + 0.004), 0, -D - 0.0047), 0.012, M['strap'], coll)
 
 
 # ───────────────────────── 描画 ─────────────────────────
