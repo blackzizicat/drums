@@ -360,7 +360,57 @@ function cymbalTex(finish: CymbalFinish) {
   });
 }
 
-export function shellMaterial(color: string, finish: ShellFinish) {
+/** シェルの塗装の画像（blender/shells.py）。drum.ts が GLB から渡す */
+export interface ShellTextures {
+  map: THREE.Texture;
+  normalMap: THREE.Texture | null;
+  roughnessMap: THREE.Texture | null;
+}
+
+/**
+ * 塗装の画像 1 枚が表す実寸 [周の向きの幅, 高さ]（m）。blender/shells.py の TILES と同じ値。
+ * 高さ 0 は胴の高さ全体（バースト）。drum.ts はこれで胴の UV を繰り返す
+ */
+export const SHELL_TILE: Record<ShellFinish, [number, number]> = {
+  wood: [0.6, 0.3], burst: [0.6, 0], sparkle: [0.12, 0.06], pearl: [0.4, 0.2], satin: [0.2, 0.1], gloss: [0.2, 0.1],
+};
+
+function shellGlbMaterial(color: string, finish: ShellFinish, t: ShellTextures, gloss: ShellTextures | null) {
+  return cached(`shell-glb-${color}-${finish}`, () => {
+    const m = new THREE.MeshPhysicalMaterial({ name: `shell_${finish}`, color, side: THREE.DoubleSide, roughness: 1 });
+    m.map = t.map;
+    m.roughnessMap = t.roughnessMap;
+    if (finish !== 'gloss') m.normalMap = t.normalMap;
+    if (finish === 'satin') {
+      m.clearcoat = 0.15;
+      m.clearcoatRoughness = 0.5;
+      return m;
+    }
+    // つや有りの塗膜（クリア）。ゆず肌の法線は gloss の画像を、塗装ごとの画像の大きさに合わせて繰り返す
+    m.clearcoat = finish === 'wood' ? 0.85 : 1;
+    m.clearcoatRoughness = finish === 'wood' ? 0.08 : 0.04;
+    const peel = finish === 'gloss' ? t.normalMap : gloss?.normalMap;
+    if (peel) {
+      const [tw, th] = SHELL_TILE[finish];
+      const n = peel.clone();
+      n.repeat.set(tw / SHELL_TILE.gloss[0], (th || 0.3) / SHELL_TILE.gloss[1]);
+      n.wrapS = n.wrapT = THREE.RepeatWrapping;
+      n.needsUpdate = true;
+      m.clearcoatNormalMap = n;
+      m.clearcoatNormalScale.set(0.6, 0.6);
+    }
+    if (finish === 'sparkle') {
+      m.metalness = 0.8;
+    } else if (finish === 'pearl') {
+      m.iridescence = 0.35;
+      m.iridescenceIOR = 1.6;
+    }
+    return m;
+  });
+}
+
+export function shellMaterial(color: string, finish: ShellFinish, glb?: ShellTextures | null, gloss?: ShellTextures | null) {
+  if (glb) return shellGlbMaterial(color, finish, glb, gloss ?? null);
   return cached(`shell-${color}-${finish}`, () => {
     const m = new THREE.MeshPhysicalMaterial({ color, side: THREE.DoubleSide });
     if (finish === 'gloss') {
@@ -431,7 +481,11 @@ export function snareMetalMaterial(kind: 'brass' | 'steel') {
   );
 }
 
-export function innerShellMaterial() {
+export function innerShellMaterial(wood?: ShellTextures | null) {
+  if (wood) {
+    // 胴の内側は塗装しない木地（シェルの木目の画像を使う。つやは無い）
+    return cached('inner-glb', () => new THREE.MeshStandardMaterial({ name: 'shell_inner', color: '#b48d5c', map: wood.map, normalMap: wood.normalMap, roughness: 0.8, side: THREE.DoubleSide }));
+  }
   return cached('inner', () => new THREE.MeshStandardMaterial({ color: '#b48d5c', map: woodTex(), roughness: 0.75, side: THREE.DoubleSide }));
 }
 

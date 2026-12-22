@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { INCH, type DrumItem, type DrumKind, type Kit } from '../model';
+import { INCH, type DrumItem, type DrumKind, type Kit, type ShellFinish } from '../model';
 import { Bag, plank, ringM, v } from './geo';
 import { makerSpec, tomArmAttach, type LugStyle } from './makers';
 import { tomMountAngle } from './mount';
 import { lugParts } from './lugs';
 import { KICK_GLB, SNARE_GLB, hasPart, hasParts, partGeometry, partMaterial, partTextures } from './parts';
+import { SHELL_TILE } from './materials';
 import {
   badgeMaterial, dotMaterial, feltMaterial, hardwareMaterial, headMaterial, innerShellMaterial, rubberMaterial,
   shellMaterial, snareMetalMaterial, snareWireMaterial,
@@ -393,13 +394,26 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const rubber = rubberMaterial();
   const felt = feltMaterial();
   const head = headMaterial(item.head, partTextures(item.head === 'dot' ? 'head_clear' : `head_${item.head}`));
-  const kitShell = shellMaterial(kit.shell.color, kit.shell.finish);
+  // シェルの塗装（Blender の画像があれば使う）
+  const shellTex = (f: ShellFinish) => partTextures(`shell_${f}`);
+  const glossTex = partTextures('shell_gloss');
+  const kitShell = shellMaterial(kit.shell.color, kit.shell.finish, shellTex(kit.shell.finish), glossTex);
   const own = snareShell === 'paint' ? item.shellColor ?? kit.shell : null;
+  const shellFinish: ShellFinish = snareShell === 'wood' ? 'wood' : own ? own.finish : kit.shell.finish;
   const shell = metalShell ? snareMetalMaterial(snareShell)
-    : snareShell === 'wood' ? shellMaterial('#c8975a', 'wood')
-    : own ? shellMaterial(own.color, own.finish)
+    : snareShell === 'wood' ? shellMaterial('#c8975a', 'wood', shellTex('wood'), glossTex)
+    : own ? shellMaterial(own.color, own.finish, shellTex(own.finish), glossTex)
     : kitShell;
-  const lining = metalShell ? shell : innerShellMaterial();
+  const lining = metalShell ? shell : innerShellMaterial(shellTex('wood'));
+  // 塗装の画像を実寸で貼るための UV の繰り返し（周は整数回にしてつなぎ目を消す）
+  const shellUV = (g: THREE.BufferGeometry, f: ShellFinish, radius: number, height: number, vScale?: number) => {
+    const [tw, th] = SHELL_TILE[f];
+    const ru = Math.max(1, Math.round((2 * Math.PI * radius) / tw));
+    const rv = vScale ?? (th ? height / th : 1);
+    const uv = g.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * ru, uv.getY(i) * rv);
+    return g;
+  };
   // Blender で作った DW Collector's の部品（GLB）を使うスネア。ストレイナーの高さが要るので 5" 以上の深さに限る
   const turretLike = spec.lug === 'turret' || spec.lug === 'tube';
   const glb = isSnare && turretLike && hasParts() && item.depth >= 5;
@@ -432,9 +446,9 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   } else {
     const outer = new THREE.CylinderGeometry(Rs, Rs, D, 128, 1, true);
     outer.translate(0, -D / 2, 0);
-    bag.add(shell, outer);
+    bag.add(shell, shellUV(outer, shellFinish, Rs, D));
   }
-  const inner = new THREE.CylinderGeometry(Rs - 0.006, Rs - 0.006, D - 0.002, 64, 1, true);
+  const inner = shellUV(new THREE.CylinderGeometry(Rs - 0.006, Rs - 0.006, D - 0.002, 64, 1, true), 'wood', Rs, D);
   inner.translate(0, -D / 2, 0);
   bag.add(lining, inner);
   for (const y of [-0.0005, -D + 0.0005]) {
@@ -469,7 +483,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     if (isKick) {
       // 胴と同じ仕上げの木製フープ。DW（"matching wood bass drum hoops"）・YAMAHA（"Wood hoop"）は公式に記載。
       // 他社は記載を確かめられていないが、上位機種は木製が多いので同じにしている。
-      bag.add(kitShell, lathe(R, y0, side, WOOD_HOOP));
+      // バーストのフープは縁の濃い色（画像の端）を使う
+      bag.add(kitShell, shellUV(lathe(R, y0, side, WOOD_HOOP), kit.shell.finish, R, 0.038, kit.shell.finish === 'burst' ? 0.05 : undefined));
     } else if (glb && item.diameter === 14 && !earHoop) {
       // 14" は Blender で作ったフープ（ボルト穴、スナッピー側はスネアゲート付き）
       const name = side === 1 ? 'hoop14_batter' : 'hoop14_snare';
