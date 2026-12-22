@@ -62,25 +62,20 @@ export const TRUE_HOOP_BOTTOM = 0.015;
 export const TRUE_HOOP_SEAT = 0.0127;
 
 /**
- * トリプルフランジのスチールフープの断面（Gibraltar の 2.3mm トリプルフランジの販売写真を手本）。
- * 1 枚の板が、上で外へ丸く折り返して少し垂れ（上の縁）、壁をまっすぐ下り、下で外へ広い棚のように折れる（下の縁）。
- * 下の縁の先は耳と耳の間では下へ折れてスカートになり、ボルトの所では棚がくぼんでボルトの座になる（スカートは途切れる）。
- * dip = 0 が耳と耳の間、1 がボルトの真上。点の数は dip によらず同じ（周に沿って混ぜるため）。寸法は写真からの目分量
+ * トリプルフランジのスチールフープの断面（Gibraltar の 2.3mm トリプルフランジの販売写真と、かつやさんの指摘を手本）。
+ * 1 枚の板が、上で外へ丸く折り返して少し垂れ（上の縁）、壁をまっすぐ下りる。下の縁は、
+ * 耳と耳の間（dip = 0）では小さく外へ段を付けてから下へ曲がり、シェルに沿う帯になる。
+ * ボルトの所（dip = 1）だけ外へ平らに張り出してボルトの座（耳）になる。間は斜めにつながる。
+ * 点の数は dip によらず同じ（周に沿って混ぜるため）。寸法は写真からの目分量
  */
 function tripleFlange(t: number, dip: number): [number, number][] {
   const wi = 0.004, wo = wi + t;
   const ri = 0.0008, cz = TRUE_HOOP_TOP - ri - t, cx = wo + ri, drop = 0.004, flare = 0.0003;
   const B = -TRUE_HOOP_BOTTOM;
-  const out = 0.0155;                          // 棚の先（R から）。ボルトの軸は 0.0105
-  const yl = -0.0105;                          // 棚の上面
-  const depth = TRUE_HOOP_SEAT - 0.0105;       // くぼみの深さ（ボルトの座 = yl - depth）
-  const fr = 0.0012, n = 12, m = 10;
-  // 棚の上面の、半径方向の各点でのくぼみ（ボルトの軸を中心に、なだらかなお椀）
-  const bowl = (r: number) => {
-    const u = Math.abs(r - 0.0105) / 0.0052;
-    return u >= 1 ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * u);
-  };
-  const dy = (r: number) => -depth * dip * Math.max(bowl(r), r > 0.0105 ? 1 : 0);
+  const lerp = (p: number, q: number) => p + (q - p) * dip;
+  const out = lerp(wo + 0.0028, 0.0155);       // 段（耳）の先。ボルトの軸は R から 0.0105
+  const yl = lerp(-0.0082, -TRUE_HOOP_SEAT);   // 段（耳）の上面
+  const fr = 0.0011, fo = 0.0009, n = 12, m = 8;
   const pts: [number, number][] = [[wi + 0.0006, yl - t - fr * 0.6], [wi, yl - t + fr * 0.2], [wi, cz]];
   // 上の縁（外側の面）
   for (let k = 1; k <= n; k++) {
@@ -93,33 +88,26 @@ function tripleFlange(t: number, dip: number): [number, number][] {
     const th = (Math.PI * k) / n;
     pts.push([cx + ri * Math.cos(th), cz + ri * Math.sin(th)]);
   }
-  // 壁の外面を下りて、棚へ丸く折れる
+  // 壁の外面を下りて、外へ丸く折れる
   for (let k = 0; k <= 4; k++) {
     const th = Math.PI - (Math.PI / 2) * (k / 4);
-    const r = wo + fr + fr * Math.cos(th);
-    pts.push([r, yl + fr - fr * Math.sin(th) + dy(r)]);
+    pts.push([wo + fr + fr * Math.cos(th), yl + fr - fr * Math.sin(th)]);
   }
-  // 棚の上面
-  const r0 = wo + fr, r1 = out - fr;
-  for (let k = 1; k < m; k++) {
-    const r = r0 + ((r1 - r0) * k) / m;
-    pts.push([r, yl + dy(r)]);
-  }
-  // 先の角を丸めて下へ（スカート）。くぼみの所ではスカートがほとんどなくなる
-  const skirtBot = B + (yl - depth - t - B) * dip;
-  const yEdge = yl + dy(out);
+  // 段（耳）の上面
+  const r0 = wo + fr, r1 = out - fo;
+  for (let k = 1; k < m; k++) pts.push([r0 + ((r1 - r0) * k) / m, yl]);
+  // 先の角を丸めて下へ。耳と耳の間はシェルに沿う帯、耳では板の端だけ
   for (let k = 0; k <= 4; k++) {
     const th = Math.PI / 2 - (Math.PI / 2) * (k / 4);
-    pts.push([r1 + fr * Math.cos(th), yEdge - fr + fr * Math.sin(th)]);
+    pts.push([r1 + fo * Math.cos(th), yl - fo + fo * Math.sin(th)]);
   }
-  const sb = Math.min(skirtBot, yEdge - fr - 0.0003);
-  pts.push([out, sb + 0.0004], [out - 0.0004, sb], [out - t + 0.0002, sb], [out - t, sb + 0.0003]);
-  // 棚の裏
-  const yu = (r: number) => yl - t + dy(r);
-  pts.push([out - t, Math.min(yu(out - t), sb + 0.0003)]);
+  pts.push([out, B + 0.0004], [out - 0.0004, B], [out - t + 0.0002, B], [out - t, B + 0.0003]);
+  // 帯の内側を上がって、段の裏を壁へ戻る
+  const yu = yl - t;
+  pts.push([out - t, Math.min(yu - fo * 0.3 * (1 - dip), B + 0.0003)]);
   for (let k = 1; k < m; k++) {
     const r = out - t - ((out - t - (wi + fr)) * k) / m;
-    pts.push([r, yu(r)]);
+    pts.push([r, yu]);
   }
   return pts;
 }
@@ -129,7 +117,7 @@ function tripleFlange(t: number, dip: number): [number, number][] {
  * 角度はボルトの近くだけ細かく刻む（くぼみの形を出すため）。UV の u は周方向（磨き目の向き）
  */
 function tripleFlangeHoop(R: number, y0: number, side: 1 | -1, t: number, rodAngles: number[], rep: number) {
-  const flat = 0.0045, taper = 0.0085;      // くぼみの平らな半幅・スカートへ戻るまでの半幅（周方向）
+  const flat = 0.0055, taper = 0.0095;      // くぼみの平らな半幅・スカートへ戻るまでの半幅（周方向）
   const rr = R + 0.0105;
   const set = new Set<number>();
   const coarse = Math.max(128, Math.round((2 * Math.PI * R) / 0.004));
