@@ -43,14 +43,21 @@ INSIDE = RR <= R - 0.0042      # フィルムの平らな所（その外はエ�
 EDGE = np.clip((RR - (R - 0.016)) / 0.012, 0, 1)
 
 
+WORN = True   # False のときは叩かれた跡のない新品（裏ヘッド・バスドラムの表）
+
+
 def wear_zone(cx=0.0, cy=-0.012, s=0.055):
     """よく叩かれる所（中央より少し奏者側）"""
+    if not WORN:
+        return np.zeros((N, N))
     return np.exp(-(((X - cx) ** 2 + (Y - cy) ** 2) / s ** 2))
 
 
 def stamp_marks(rng, count, sigma, size, elong, center=(0.0, -0.012)):
     """スティックの跡を 1 つずつ押す。返り値: 跡の強さ（0..1 の重ね合わせ）"""
     out = np.zeros((N, N))
+    if not WORN:
+        return out
     for _ in range(count):
         cx = center[0] + rng.normal(0, sigma)
         cy = center[1] + rng.normal(0, sigma * 0.85)
@@ -218,9 +225,14 @@ def main():
     S.reset_scene()
     bpy.context.scene.world = bpy.data.worlds.new('bake')
     work = S.collection('work')
-    makers = {'coated': coated, 'clear': clear, 'black': black, 'calf': calf}
+    global WORN
+    makers = {'coated': coated, 'clear': clear, 'black': black, 'calf': calf,
+              # 叩かれない側（裏ヘッド・バスドラムの表）: 跡のない新品。アプリの画面でバスドラムの表に
+              # スティックの跡のまだらが見えて不自然だった
+              'coated_reso': coated, 'clear_reso': clear, 'black_reso': black}
     mats, objs = {}, []
     for i, (k, fn) in enumerate(makers.items()):
+        WORN = not k.endswith('_reso')
         col, rough, nrm = fn(np.random.default_rng(11 + i))
         mats[k] = make_material(f'head_{k}', col, rough, nrm)
         objs.append(placeholder(f'head_{k}', mats[k], work))

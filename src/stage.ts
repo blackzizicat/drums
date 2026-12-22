@@ -201,7 +201,16 @@ export class Stage {
     this.composer.addPass(gtao);
     // 金属やラッカーに映る光源のきらめきだけを、レンズのにじみとして足す（トーンマッピング前の明るさで判定）。
     // しきい値が低いとシンバルの縁などが光って見えるので、ソフトボックスの映り込み（明るさ 5〜7）より上だけにする。
-    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.08, 0.25, 8));
+    // 点光源（キーライト）がシンバルやクロームに作るごく小さな映り込みは、明るさが数百にもなり、そのままでは
+    // 大きな光の玉ににじんで作り物っぽく見えた（アプリの画面を撮って確認）。にじませる明るさに上限を設け、にじみも狭くする
+    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.06, 0.12, 8);
+    const hp = bloom.materialHighPassFilter;
+    hp.fragmentShader = hp.fragmentShader.replace(
+      'gl_FragColor = mix( outputColor, texel, alpha );',
+      'vec4 c = mix( outputColor, texel, alpha ); float l = max( max( c.r, c.g ), c.b ); gl_FragColor = l > 10.0 ? c * ( 10.0 / l ) : c;',
+    );
+    hp.needsUpdate = true;
+    this.composer.addPass(bloom);
     this.composer.addPass(new ShaderPass(VignetteShader));
     this.composer.addPass(new OutputPass());
 

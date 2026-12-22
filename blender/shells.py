@@ -164,7 +164,8 @@ def gloss(rng):
     b = S.filtered_noise(h, w, 3, rng)
     col = np.ones((h, w, 3))
     rough = 0.38 + 0 * a
-    nrm = S.height_to_normal(1.2e-6 * a + 0.3e-6 * b, dx, dy)
+    # 8bit の法線で段々にならないよう 30 倍の高さで保存し、アプリ側の clearcoatNormalScale（0.02）で戻す
+    nrm = S.height_to_normal(36e-6 * a + 9e-6 * b, dx, dy)
     return col, rough, nrm
 
 

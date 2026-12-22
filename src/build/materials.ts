@@ -397,7 +397,8 @@ function shellGlbMaterial(color: string, finish: ShellFinish, t: ShellTextures, 
       n.wrapS = n.wrapT = THREE.RepeatWrapping;
       n.needsUpdate = true;
       m.clearcoatNormalMap = n;
-      m.clearcoatNormalScale.set(0.6, 0.6);
+      // 画像は 30 倍の高さで保存してある（8bit で段々にならないため）。車の塗装のゆず肌はごく弱い
+      m.clearcoatNormalScale.set(0.02, 0.02);
     }
     if (finish === 'sparkle') {
       m.metalness = 0.8;
@@ -552,9 +553,10 @@ export interface HeadTextures {
   roughnessMap: THREE.Texture | null;
 }
 
-export function headMaterial(type: HeadType, glb?: HeadTextures | null) {
+/** reso = 叩かれない側（裏ヘッド・バスドラムの表）。画像はスティックの跡のない新品のものを渡す */
+export function headMaterial(type: HeadType, glb?: HeadTextures | null, reso = false) {
   if (glb) {
-    return cached(`head-glb-${type}`, () => {
+    return cached(`head-glb-${type}${reso ? '-reso' : ''}`, () => {
       const t = { name: `head_${type === 'dot' ? 'clear' : type}`, map: glb.map, normalMap: glb.normalMap, roughnessMap: glb.roughnessMap, side: THREE.DoubleSide };
       switch (type) {
         case 'coated':

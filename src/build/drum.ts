@@ -468,7 +468,11 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   const rubber = rubberMaterial();
   const felt = feltMaterial();
   const head = headMaterial(item.head, partTextures(item.head === 'dot' ? 'head_clear' : `head_${item.head}`));
-  const snareSideHead = isSnare ? headMaterial('clear', partTextures('head_clear')) : head;
+  const snareSideHead = isSnare ? headMaterial('clear', partTextures('head_clear_reso') ?? partTextures('head_clear'), true) : head;
+  // 叩かれない側（タムの裏・バスドラムの表）は、スティックの跡のない新品の画像
+  const resoName = item.head === 'dot' ? 'clear' : item.head;
+  const resoTex = partTextures(`head_${resoName}_reso`);
+  const resoHead = resoTex ? headMaterial(item.head, resoTex, true) : head;
   // シェルの塗装（Blender の画像があれば使う）
   const shellTex = (f: ShellFinish) => partTextures(`shell_${f}`);
   const glossTex = partTextures('shell_gloss');
@@ -541,7 +545,8 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
     skin.rotateX((-side * Math.PI) / 2);
     skin.translate(0, y0 + side * 0.0015, 0);
     // スネアの裏（スナッピー側）は薄い透明のヘッド（DW Collector's の販売写真で中が透けて見える）
-    const skinMat = isSnare && side === -1 ? snareSideHead : head;
+    // 叩くのは side 1（スネア・タムの上、バスドラムの奏者側）。side -1（裏・バスドラムの表のポート側）は叩かれない
+    const skinMat = isSnare && side === -1 ? snareSideHead : side === -1 ? resoHead : head;
     bag.add(skinMat, skin);
     // カラーの UV はヘッドの画像の外周（円の外 = 縁の色）を指すように、真上から見た位置で付ける
     const collar = lathe(R, y0, side, HEAD_COLLAR);
