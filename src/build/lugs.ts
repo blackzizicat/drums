@@ -19,28 +19,45 @@ export interface LugParts {
   bar?: string;
   /** Canopus のスネア: 中央の円柱を貫く 1 本の筒（長さ 1m の部品を伸ばして置く） */
   tube?: string;
+  /** 浅い胴で上下の片側用ラグが重なるときに、各列の中央に 1 個だけ置く部品（DW のタム） */
+  center?: LugParts;
 }
 
 interface Meta { glb: string; len: number; lenKick: number; top: number; centered?: boolean; bar?: boolean; snareTube?: boolean }
 
 const META: Record<LugStyle, Meta> = {
-  turret: { glb: 'turret', len: 0.029, lenKick: 0.029, top: 0.0145, centered: true },
-  compact: { glb: 'compact', len: 0.0341, lenKick: 0.0371, top: 0 },
-  bridge: { glb: 'bridge', len: 0.052, lenKick: 0.0634, top: 0 },
+  // DW: スネアは中央に 1 個（両側から）、タム・バスドラムは筒がフープ側へ出る片側用（lug_turret_single）
+  turret: { glb: 'turret_single', len: 0.0499, lenKick: 0.0499, top: 0 },
+  compact: { glb: 'compact', len: 0.0412, lenKick: 0.0432, top: 0 },
+  bridge: { glb: 'bridge', len: 0.053, lenKick: 0.0647, top: 0 },
   onePiece: { glb: 'onepiece', len: 0.026, lenKick: 0.026, top: 0, bar: true },
-  round: { glb: 'round', len: 0.030, lenKick: 0.038, top: 0 },
-  mini: { glb: 'mini', len: 0.0466, lenKick: 0.0521, top: 0 },
-  slim: { glb: 'slim', len: 0.0480, lenKick: 0.0480, top: 0 },
-  tube: { glb: 'tube', len: 0.0265, lenKick: 0.0265, top: 0, snareTube: true },
+  round: { glb: 'round', len: 0.045, lenKick: 0.056, top: 0 },
+  mini: { glb: 'mini', len: 0.0506, lenKick: 0.0566, top: 0 },
+  slim: { glb: 'slim', len: 0.0588, lenKick: 0.0588, top: 0 },
+  tube: { glb: 'tube', len: 0.032, lenKick: 0.032, top: 0, snareTube: true },
 };
 
 /** そのメーカーのラグの部品。lug-parts.glb を読み込めなかったときは null（drum.ts はコードで作った形を使う） */
 export function lugParts(style: LugStyle, kick: boolean, snare = false): LugParts | null {
   const m = META[style];
+  if (style === 'turret') {
+    const k = kick ? '_kick' : '';
+    const center: LugParts | undefined = hasPart(`lug_turret${k}`)
+      ? { name: `lug_turret${k}`, gasket: hasPart(`gasket_turret${k}`) ? `gasket_turret${k}` : undefined, len: 0.040, top: 0.020, centered: true }
+      : undefined;
+    if (snare) return center ?? null;
+    const single = lugPartsOf(m, kick);
+    if (single) single.center = center;
+    return single;
+  }
   if (m.snareTube && snare) {
     if (!hasPart('lug_tube_post') || !hasPart('lug_tube_bar')) return null;
     return { name: 'lug_tube_post', gasket: hasPart('gasket_tube_post') ? 'gasket_tube_post' : undefined, len: 0, top: 0, centered: true, tube: 'lug_tube_bar' };
   }
+  return lugPartsOf(m, kick);
+}
+
+function lugPartsOf(m: Meta, kick: boolean): LugParts | null {
   const k = kick ? '_kick' : '';
   const name = `lug_${m.glb}${k}`;
   if (!hasPart(name)) return null;

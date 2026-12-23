@@ -619,7 +619,10 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   // ダイキャストフープはボルトを通す耳が厚いので、ワッシャーが少し上になる
   const washerD = !isKick && spec.hoop === 'diecast' ? 0.0118 : 0.0133;
   // Blender で作ったメーカーごとのラグ（lug-parts.glb）。読めたときは上の従来の形の代わりに使う
-  const LP = lugParts(style, isKick, isSnare);
+  let LP = lugParts(style, isKick, isSnare);
+  // 浅い胴で上下の片側用ラグが重なるなら、中央に 1 個の部品にする（DW のタム）
+  const lpForceCenter = !!(LP && LP.center && !LP.centered && D < 2 * (0.017 + LP.len) + 0.002);
+  if (LP && lpForceCenter && LP.center) LP = LP.center;
   let lpAt = 0; // 片側用: フープ側の端、タレット: 中心、一体型: 台座の端の、ヘッド面からの距離
   let lpCenter = false; // タレットを各列の中央に 1 個だけ置く（浅い胴）
   let barLen = 0;
@@ -632,7 +635,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
       barLen = D - 2 * tubeFrom;
     } else if (LP.centered) {
       const at = Math.min(lugAt, D / 2 - LP.top - 0.0015);
-      lpCenter = isSnare ? D < 0.17 : at < 0.035;
+      lpCenter = lpForceCenter || (isSnare ? D < 0.17 : at < 0.035);
       lpAt = lpCenter ? D / 2 : at;
     } else if (LP.bar) {
       lpAt = Math.max(0.017, Math.min(longFrom, D / 2 - LP.len));
