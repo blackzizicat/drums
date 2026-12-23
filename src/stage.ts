@@ -16,7 +16,8 @@ const PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [nu
   quarter: { pos: [2.3, 1.7, 3.3], target: [0, 0.62, -0.15] },
   front: { pos: [0, 1.15, 4.3], target: [0, 0.68, -0.1] },
   player: { pos: [0.05, 1.55, -1.75], target: [0, 0.6, 0.25] },
-  top: { pos: [0, 5.2, -0.29], target: [0, 0, -0.3] },
+  // 奏者目線の真上: スローンが画面の下、ハイハット（奏者の左）が画面の左に来る向き
+  top: { pos: [0, 5.2, -0.31], target: [0, 0, -0.3] },
   // セッティングのカスタムの真横 4 方向（水平な視線。左右は奏者から見た向き）
   elevFront: { pos: [0, 0.7, 4.3], target: [0, 0.7, -0.3] },
   elevBack: { pos: [0, 0.7, -4.9], target: [0, 0.7, -0.3] },

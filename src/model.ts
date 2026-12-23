@@ -231,16 +231,18 @@ export function presetKit(): Kit {
   };
 }
 
+// 追加するときの置き場所。デフォルト配置（DW 公式の 5 点キットの写真が手本）のすぐ外側で、スローンから手の届く距離（約 0.9〜1.2m）に置く。
+// 重なるときは main.ts の add が周りの空いた所を探す
 const ADD_DEFAULTS: Record<ItemKind, () => KitItem> = {
-  kick: () => drum('kick', 22, 16, -0.75, 0.3, 0, 0, { head: 'coated' }),
-  snare: () => drum('snare', 14, 5.5, 0.95, -0.1, 0.64, 0),
-  tom: () => drum('tom', 13, 9, -0.75, 0.55, 0.85, 15),
-  floor: () => drum('floor', 14, 14, -0.95, -0.35, 0.6, 0),
-  hihat: () => cymbal('hihat', 14, 1.0, -0.2, 0.9, 0),
-  crash: () => cymbal('crash', 17, 0.95, 0.5, 1.3, 12),
-  ride: () => cymbal('ride', 22, -1.0, 0.1, 1.0, 14),
-  splash: () => cymbal('splash', 10, 0.0, 0.42, 1.18, 14),
-  china: () => cymbal('china', 18, -1.05, 0.5, 1.4, 16),
+  kick: () => drum('kick', 22, 16, -0.6, 0.04, 0, 0, { head: 'coated' }), // 2 台目はいまのバスドラムの右隣
+  snare: () => drum('snare', 13, 5, 0.6, -0.1, 0.7, 4), // サブスネアはハイハットの外側の奥
+  tom: () => drum('tom', 13, 9, -0.45, -0.04, 0.84, 12), // 12" タムの右隣
+  floor: () => drum('floor', 14, 14, -0.8, -0.2, 0.62, 2), // 16" フロアタムの右奥
+  hihat: () => cymbal('hihat', 12, -0.8, -0.62, 0.9, 0), // リモートハイハットはフロアタムの右
+  crash: () => cymbal('crash', 17, 0.62, -0.2, 1.25, 14), // ハイハットの上の外側
+  ride: () => cymbal('ride', 20, 0.72, -0.1, 1.02, 12),
+  splash: () => cymbal('splash', 10, 0.05, 0.12, 1.1, 14), // 2 枚のクラッシュの間、タムの奥
+  china: () => cymbal('china', 18, -0.58, -0.05, 1.28, 14), // 右のクラッシュの外側
 };
 
 export function createItem(kind: ItemKind, kit: Kit): KitItem {
