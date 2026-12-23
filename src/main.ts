@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { anyOverlap, findOverlaps } from './collide';
 import { KitView } from './kitView';
-import { createItem, faceThrone, itemTitle, loadKit, placementLimits, presetKit, saveKit, clamp, type Kit, type KitItem } from './model';
+import { THRONE, createItem, faceThrone, itemTitle, loadKit, placementLimits, presetKit, saveKit, clamp, type Kit, type KitItem } from './model';
 import { BACKDROPS, Stage } from './stage';
 import { UI, type Mode } from './ui';
 import { loadRealAssets } from './assets';
 import { loadParts } from './build/parts';
+
+const RAD = Math.PI / 180;
+const wrapDeg = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
 
 // 実写素材（HDRI・テクスチャ）と Blender で作った部品を先に読み込む。無ければコードで作った形と素材で動く。
 await Promise.all([loadRealAssets(), loadParts()]);
@@ -15,12 +18,22 @@ const view = new KitView(kit);
 stage.scene.add(view.group);
 view.rebuildAll();
 stage.setBackdrop(kit.background);
-stage.onBeforeRender = () => view.updateDetail(stage.camera.position);
+stage.onBeforeRender = () => view.updateDetail(stage.detailEye());
 
 let selectedId: string | null = null;
 const selected = () => kit.items.find((i) => i.id === selectedId) ?? null;
 // 閲覧モードではパーツに触れない。カスタムは「ドラムのカスタム」「セッティングのカスタム」のモードに入ってから
 let mode: Mode = 'view';
+// セッティングのカスタムでの動かし方。circle = スローンを中心にした円の上を動く（向きも一緒に回る）、
+// snap = マス目（円のときは角度 5°）に合わせる。どちらも次に開いたときのために覚えておく
+const MOVE_KEY = 'drumgarage.move.v1';
+const move: { circle: boolean; snap: boolean } = (() => {
+  try {
+    const m = JSON.parse(localStorage.getItem(MOVE_KEY) ?? 'null');
+    if (m && typeof m.circle === 'boolean' && typeof m.snap === 'boolean') return m;
+  } catch { /* 読めなければ既定値 */ }
+  return { circle: true, snap: false };
+})();
 
 function select(id: string) {
   if (mode === 'view') return;
@@ -29,7 +42,8 @@ function select(id: string) {
   if (!item || !sphere) return;
   selectedId = id;
   ui.showEdit(item, kit, mode);
-  stage.focus(sphere, (from) => view.occlusion(id, from, sphere));
+  // セッティングのカスタムは真上・真横の視点のまま動かす（寄らない）
+  if (mode === 'drum') stage.focus(sphere, (from) => view.occlusion(id, from, sphere));
 }
 
 /** パーツの編集を終えて、いまのモードの最初の画面へ */
@@ -41,7 +55,12 @@ function backToOverview() {
 }
 
 function setMode(m: Mode) {
+  const was = mode;
   mode = m;
+  // セッティングのカスタムでは床をマス目にし、真上から図面のように見る
+  if (m === 'setting' && was !== 'setting') stage.setFlat(true, 'top');
+  if (m !== 'setting' && was === 'setting') stage.setFlat(false, 'quarter');
+  stage.setGrid(m === 'setting');
   // セッティングのモードでは、選んだパーツをそのままドラッグで動かせる（長押しは要らない）
   stage.immediateDrag = m === 'setting';
   backToOverview();
@@ -83,6 +102,14 @@ async function shareImage(dataUrl: string) {
 const ui = new UI({
   camera: (p) => stage.preset(p),
   mode: setMode,
+  moveOptions: () => move,
+  setMove: (patch) => {
+    Object.assign(move, patch);
+    try { localStorage.setItem(MOVE_KEY, JSON.stringify(move)); } catch { /* 保存できなくても動かせる */ }
+    const item = selected();
+    if (item && mode === 'setting') ui.showEdit(item, kit, mode);
+    else if (mode === 'setting') ui.showModeHome(mode);
+  },
   nextBackdrop: () => {
     const ids = Object.keys(BACKDROPS);
     kit.background = ids[(ids.indexOf(kit.background) + 1) % ids.length];
@@ -153,7 +180,7 @@ const ui = new UI({
     if (item.kind === 'kick') view.rebuildAll();
     else view.rebuildItem(item.id);
     const after = view.focusSphere(item.id)?.center;
-    if (moved && before && after) stage.shift(new THREE.Vector3().subVectors(after, before));
+    if (moved && before && after && mode !== 'setting') stage.shift(new THREE.Vector3().subVectors(after, before));
     saveKit(kit);
   },
   editKit: (fn) => {
@@ -164,10 +191,14 @@ const ui = new UI({
 });
 
 // ── 選択中パーツのドラッグ移動 ──
-let dragFrom: { x: number; z: number } | null = null;
-let dragTo: { x: number; z: number } | null = null;
+type Pose = { x: number; z: number; yaw: number; height: number };
+let dragFrom: (Pose & { r: number; th: number }) | null = null;
+let dragTo: Pose | null = null;
 let dragFrame = 0;
 let dragFree = true; // 掴んだ時点で他と重なっていなかったか
+
+/** スローンから見た角度（ラジアン。真正面 = 0、奏者の左 = +） */
+const angleOf = (x: number, z: number) => Math.atan2(x - THRONE.x, z - THRONE.z);
 
 function applyDrag() {
   dragFrame = 0;
@@ -175,15 +206,18 @@ function applyDrag() {
   if (!item || !dragTo) return;
   const to = dragTo;
   dragTo = null;
-  // ぶつかる場合は、片方の軸だけ動かして障害物に沿って滑らせる
-  const from = { x: item.x, z: item.z };
-  const moved = [[to.x, to.z], [to.x, from.z], [from.x, to.z]].some(([x, z]) => {
-    if (x === from.x && z === from.z) return false;
-    item.x = x;
-    item.z = z;
+  const from: Pose = { x: item.x, z: item.z, yaw: item.yaw, height: item.height };
+  const put = (p: Pose) => Object.assign(item, p);
+  // 円の上で動かすときは、その位置だけ試す（軸に沿って滑らせると円から外れる）。
+  // 自由に動かすときは、ぶつかったら片方の軸だけ動かして障害物に沿って滑らせる
+  const tries: Pose[] = move.circle
+    ? [to]
+    : [to, { ...to, z: from.z }, { ...to, x: from.x }];
+  const moved = tries.some((p) => {
+    if (p.x === from.x && p.z === from.z && p.yaw === from.yaw && p.height === from.height) return false;
+    put(p);
     if (!dragFree || findOverlaps(kit, item.id).length === 0) return true;
-    item.x = from.x;
-    item.z = from.z;
+    put(from);
     return false;
   });
   if (!moved) return;
@@ -197,18 +231,37 @@ stage.dragStart = (raycaster) => {
   const item = selected();
   const hit = view.pickHit(raycaster);
   if (!item || !hit || hit.id !== item.id) return null;
-  dragFrom = { x: item.x, z: item.z };
+  dragFrom = { x: item.x, z: item.z, yaw: item.yaw, height: item.height, r: Math.hypot(item.x - THRONE.x, item.z - THRONE.z), th: angleOf(item.x, item.z) };
   dragFree = findOverlaps(kit, item.id).length === 0;
+  if (move.circle) stage.showRing(THRONE, dragFrom.r);
   return hit.point;
 };
 
-stage.onDragMove = (dx, dz) => {
+stage.onDragMove = (dx, dz, dy) => {
   const item = selected();
   if (!item || !dragFrom) return;
-  const { pos } = placementLimits(item);
-  // 0.5cm 刻みに丸め、描画は 1 フレームに 1 回へまとめる
-  const snap = (n: number) => Math.round(clamp(n, pos.min, pos.max) * 200) / 200;
-  dragTo = { x: snap(dragFrom.x + dx), z: snap(dragFrom.z + dz) };
+  const f = dragFrom;
+  const lim = placementLimits(item);
+  const fine = (n: number) => Math.round(n * 200) / 200; // 0.5cm
+  let x: number, z: number, yaw = f.yaw;
+  if (move.circle) {
+    // 指の位置のスローンからの角度へ、距離はそのまま。向きも同じだけ回してスローンとの向きの関係を保つ
+    let th = angleOf(f.x + dx, f.z + dz);
+    if (move.snap) th = Math.round(th / (5 * RAD)) * 5 * RAD;
+    x = fine(clamp(THRONE.x + f.r * Math.sin(th), lim.pos.min, lim.pos.max));
+    z = fine(clamp(THRONE.z + f.r * Math.cos(th), lim.pos.min, lim.pos.max));
+    yaw = Math.round(wrapDeg(f.yaw + (th - f.th) / RAD));
+  } else {
+    const g = (n: number) => (move.snap ? Math.round(n * 10) / 10 : fine(n)); // マス目は 10cm
+    x = g(clamp(f.x + dx, lim.pos.min, lim.pos.max));
+    z = g(clamp(f.z + dz, lim.pos.min, lim.pos.max));
+  }
+  let height = f.height;
+  if (dy && lim.height) {
+    const hh = clamp(f.height + dy, lim.height.min, lim.height.max);
+    height = move.snap ? Math.round(hh * 100) / 100 : fine(hh);
+  }
+  dragTo = { x, z, yaw, height };
   if (!dragFrame) dragFrame = requestAnimationFrame(applyDrag);
 };
 
@@ -216,10 +269,8 @@ stage.onDragEnd = () => {
   if (dragFrame) cancelAnimationFrame(dragFrame);
   applyDrag();
   dragFrom = null;
+  stage.showRing(null);
   saveKit(kit);
-  // 動かした先が画面の中心に来るよう視点を追従させる
-  const sphere = selectedId ? view.focusSphere(selectedId) : null;
-  if (sphere) stage.recenter(sphere.center);
 };
 
 stage.onTap = (raycaster) => {

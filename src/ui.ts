@@ -1,6 +1,6 @@
 import {
   CYMBAL_SIZES, DRUM_SIZES, FINISH_LABEL, HARDWARE_LABEL, HEAD_LABEL, KIND_LABEL, MAKERS, MAKER_LABEL, SHELL_SWATCHES, SNARE_LABEL, TOM_MOUNT_LABEL,
-  clamp, faceThrone, itemTitle, placementLimits,
+  THRONE, clamp, faceThrone, itemTitle, placementLimits,
   type CymbalItem, type CymbalKind, type DrumItem, type ItemKind, type Kit, type KitItem, type ShellFinish,
 } from './model';
 import type { CameraPreset } from './stage';
@@ -26,6 +26,14 @@ export interface UIActions {
   edit(fn: (item: KitItem) => void, moved?: boolean): void;
   /** キット全体（カラー等）を書き換える */
   editKit(fn: (kit: Kit) => void): void;
+  /** セッティングのカスタムでの動かし方（円の上か自由か、マス目に合わせるか） */
+  moveOptions(): MoveOptions;
+  setMove(patch: Partial<MoveOptions>): void;
+}
+
+export interface MoveOptions {
+  circle: boolean;
+  snap: boolean;
 }
 
 type Child = Node | string | null | false | undefined;
@@ -44,6 +52,12 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
 
 const ADD_KINDS: ItemKind[] = ['tom', 'floor', 'snare', 'kick', 'hihat', 'crash', 'ride', 'splash', 'china'];
 const CAMERAS: [CameraPreset, string][] = [['quarter', '斜め'], ['front', '正面'], ['player', '奏者'], ['top', '真上']];
+// セッティングのカスタムの視点: 真上と真横 4 方向（左右は奏者から見た向き）
+const SETTING_CAMERAS: [CameraPreset, string][] = [['top', '真上'], ['elevFront', '正面'], ['elevBack', '奏者側'], ['elevLeft', '左から'], ['elevRight', '右から']];
+const RAD = Math.PI / 180;
+/** スローンから見た角度（度。真正面 = 0、奏者の左 = +）と距離 */
+const polar = (x: number, z: number) => ({ ang: Math.atan2(x - THRONE.x, z - THRONE.z) / RAD, dist: Math.hypot(x - THRONE.x, z - THRONE.z) });
+const angLabel = (n: number) => (Math.abs(n) < 0.5 ? '正面' : `${n > 0 ? '左' : '右'} ${Math.round(Math.abs(n))}°`);
 
 export class UI {
   private root = document.getElementById('ui')!;
@@ -52,7 +66,7 @@ export class UI {
   private overlay = h('div', { class: 'overlay' });
   private toastEl = h('div', { class: 'toast' });
   private toastTimer = 0;
-  private placement: Partial<Record<'x' | 'z' | 'height' | 'yaw' | 'tilt', (n: number) => void>> = {};
+  private placement: Partial<Record<'x' | 'z' | 'height' | 'yaw' | 'tilt' | 'dist' | 'ang', (n: number) => void>> = {};
 
   constructor(private act: UIActions) {
     this.root.append(this.left, this.right, this.overlay, this.toastEl);
@@ -84,13 +98,15 @@ export class UI {
   /** カスタムのモードの最初の画面（パーツを選ぶ前） */
   showModeHome(mode: Exclude<Mode, 'view'>) {
     this.closeOverlay();
-    this.cameraRail();
+    this.cameraRail(mode);
     this.right.className = 'col right rail wide';
     const items: Node[] = [h('div', { class: 'rail-label' }, mode === 'drum' ? 'ドラムのカスタム' : 'セッティング')];
     if (mode === 'setting') {
       items.push(
         h('button', { class: 'pill', onclick: () => this.openAddMenu() }, '＋ 追加'),
         h('button', { class: 'pill quiet', onclick: () => this.act.reset() }, 'リセット'),
+        h('div', { class: 'rail-gap' }),
+        ...this.moveControls(),
         h('div', { class: 'rail-gap' }),
       );
     }
@@ -99,14 +115,34 @@ export class UI {
     this.hint(mode === 'drum' ? 'カスタムするパーツをタップ' : '動かすパーツをタップ');
   }
 
-  private cameraRail() {
+  private cameraRail(mode: Mode = 'view') {
     this.left.className = 'col left rail';
+    if (mode === 'setting') {
+      this.left.replaceChildren(
+        h('div', { class: 'rail-label' }, '視点'),
+        ...SETTING_CAMERAS.map(([p, label]) => h('button', { class: 'pill', onclick: () => this.act.camera(p) }, label)),
+      );
+      return;
+    }
     this.left.replaceChildren(
       h('div', { class: 'rail-label' }, 'カメラ'),
       ...CAMERAS.map(([p, label]) => h('button', { class: 'pill', onclick: () => this.act.camera(p) }, label)),
       h('div', { class: 'rail-gap' }),
       h('button', { class: 'pill', onclick: () => this.toast(`背景: ${this.act.nextBackdrop()}`) }, '背景'),
     );
+  }
+
+  /** 動かし方の切り替え（円の上・自由、マス目に合わせる） */
+  private moveControls(): Node[] {
+    const m = this.act.moveOptions();
+    return [
+      h('div', { class: 'rail-label' }, '動かし方'),
+      h('div', { class: 'seg' },
+        h('button', { class: `pill ${m.circle ? 'on' : ''}`, onclick: () => this.act.setMove({ circle: true }) }, '円'),
+        h('button', { class: `pill ${m.circle ? '' : 'on'}`, onclick: () => this.act.setMove({ circle: false }) }, '自由'),
+      ),
+      h('button', { class: `pill small ${m.snap ? 'on' : ''}`, onclick: () => this.act.setMove({ snap: !m.snap }) }, m.snap ? 'スナップ ON' : 'スナップ OFF'),
+    ];
   }
 
   private hint(text: string) {
@@ -152,13 +188,17 @@ export class UI {
     this.closeOverlay();
     if (mode === 'setting') {
       // セッティング: 左に配置のスライダー、右は名前と削除・戻るだけ。選んだパーツはドラッグで動かせる
-      this.hint('パーツをドラッグして移動・ほかの所のドラッグで視点を回転');
+      const m = this.act.moveOptions();
+      this.hint(m.circle ? 'パーツをドラッグするとスローンを中心に円の上を動きます' : 'パーツをドラッグして移動・ほかの所のドラッグで視点を回転');
       this.left.className = 'col left panel';
       this.renderPlacement(item);
       this.right.className = 'col right panel compact';
       this.right.replaceChildren(
         h('div', { class: 'panel-title' }, itemTitle(item)),
         h('div', { class: 'sec-note' }, 'サイズや色は「ドラムのカスタム」で変えます'),
+        h('div', { class: 'sec-title' }, '視点'),
+        h('div', { class: 'seg wrap' }, ...SETTING_CAMERAS.map(([p, label]) => h('button', { class: 'pill', onclick: () => this.act.camera(p) }, label))),
+        ...this.moveControls(),
         h('div', { class: 'row foot' },
           h('button', { class: 'pill danger', onclick: () => this.act.remove() }, '削除'),
           h('button', { class: 'pill accent grow', onclick: () => this.act.done() }, '戻る'),
@@ -177,6 +217,9 @@ export class UI {
   /** ドラッグなどパネル外で動かした値を、スライダー表示へ反映する */
   syncPlacement(item: KitItem) {
     for (const key of ['x', 'z', 'height', 'yaw', 'tilt'] as const) this.placement[key]?.(item[key]);
+    const p = polar(item.x, item.z);
+    this.placement.dist?.(p.dist);
+    this.placement.ang?.(p.ang);
   }
 
   /** 左: 配置（位置・高さ・向き・傾き） */
@@ -201,8 +244,37 @@ export class UI {
     };
     const cm = (n: number) => `${Math.round(n * 100)} cm`;
     const deg = (n: number) => `${Math.round(n)}°`;
-    slider('左右', 'x', lim.pos.min, lim.pos.max, 0.005, cm, true);
-    slider('前後', 'z', lim.pos.min, lim.pos.max, 0.005, cm, true);
+    if (this.act.moveOptions().circle) {
+      // 円の動かし方では、スローンからの距離と角度で置く（角度を変えると向きも同じだけ回る）
+      const polarSlider = (label: string, key: 'dist' | 'ang', min: number, max: number, step: number, fmt: (n: number) => string) => {
+        const p0 = polar(item.x, item.z);
+        const out = h('span', { class: 'val' }, fmt(p0[key]));
+        const input = h('input', { type: 'range', min, max, step, value: clamp(p0[key], min, max) });
+        input.addEventListener('input', () => {
+          const n = Number(input.value);
+          out.textContent = fmt(n);
+          this.act.edit((it) => {
+            const p = polar(it.x, it.z);
+            const dist = key === 'dist' ? n : p.dist;
+            const ang = key === 'ang' ? n : p.ang;
+            it.x = clamp(Math.round((THRONE.x + dist * Math.sin(ang * RAD)) * 200) / 200, lim.pos.min, lim.pos.max);
+            it.z = clamp(Math.round((THRONE.z + dist * Math.cos(ang * RAD)) * 200) / 200, lim.pos.min, lim.pos.max);
+            if (key === 'ang') it.yaw = Math.round((((it.yaw + ang - p.ang + 180) % 360) + 360) % 360 - 180);
+          }, true);
+          this.placement.yaw?.(item.yaw);
+        });
+        rows.push(h('label', { class: 'slider' }, h('span', { class: 'lab' }, label), out, input));
+        this.placement[key] = (n) => {
+          input.value = String(n);
+          out.textContent = fmt(n);
+        };
+      };
+      polarSlider('スローンからの距離', 'dist', 0.25, 2.2, 0.005, cm);
+      polarSlider('角度', 'ang', -180, 180, 1, angLabel);
+    } else {
+      slider('左右', 'x', lim.pos.min, lim.pos.max, 0.005, cm, true);
+      slider('前後', 'z', lim.pos.min, lim.pos.max, 0.005, cm, true);
+    }
     if (lim.height) slider('高さ', 'height', lim.height.min, lim.height.max, 0.005, cm, true);
     const yaw = slider('向き', 'yaw', -180, 180, 1, deg, false);
     if (lim.tilt) slider('傾き', 'tilt', lim.tilt.min, lim.tilt.max, 1, deg, false);

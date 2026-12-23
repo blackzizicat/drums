@@ -10,14 +10,24 @@ import { buildThrone } from './build/hardware';
 import { concreteTexture, plankTexture, rugTexture } from './build/materials';
 import { REAL, applySet } from './assets';
 
-export type CameraPreset = 'quarter' | 'front' | 'player' | 'top';
+export type CameraPreset = 'quarter' | 'front' | 'player' | 'top' | 'elevFront' | 'elevBack' | 'elevLeft' | 'elevRight';
 
 const PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
   quarter: { pos: [2.3, 1.7, 3.3], target: [0, 0.62, -0.15] },
   front: { pos: [0, 1.15, 4.3], target: [0, 0.68, -0.1] },
   player: { pos: [0.05, 1.55, -1.75], target: [0, 0.6, 0.25] },
-  top: { pos: [0, 5.2, -0.14], target: [0, 0, -0.15] },
+  top: { pos: [0, 5.2, -0.29], target: [0, 0, -0.3] },
+  // セッティングのカスタムの真横 4 方向（水平な視線。左右は奏者から見た向き）
+  elevFront: { pos: [0, 0.7, 4.3], target: [0, 0.7, -0.3] },
+  elevBack: { pos: [0, 0.7, -4.9], target: [0, 0.7, -0.3] },
+  elevLeft: { pos: [4.6, 0.7, -0.3], target: [0, 0.7, -0.3] },
+  elevRight: { pos: [-4.6, 0.7, -0.3], target: [0, 0.7, -0.3] },
 };
+
+/** 図面に近い見え方（セッティングのカスタム）の画角。遠くから狭い画角で見て、遠近の歪みを小さくする */
+const FOV = 32;
+const FLAT_FOV = 12;
+const FLAT_K = Math.tan((FOV * Math.PI) / 360) / Math.tan((FLAT_FOV * Math.PI) / 360);
 
 // 後処理込みで 60fps を保つため 2 倍まで（4x MSAA があるので輪郭は十分滑らか）
 const PIXEL_RATIO = Math.min(window.devicePixelRatio, 2);
@@ -145,11 +155,13 @@ interface Fly {
   toPos: THREE.Vector3;
   fromTarget: THREE.Vector3;
   toTarget: THREE.Vector3;
+  fromFov: number;
+  toFov: number;
 }
 
 export class Stage {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(32, 1, 0.1, 45);
+  readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 60);
   readonly renderer: THREE.WebGLRenderer;
   readonly controls: OrbitControls;
   /** 画面タップ（ドラッグではない）時に呼ばれる */
@@ -160,8 +172,8 @@ export class Stage {
   immediateDrag = false;
   /** パーツを掴んだ（true）・離した（false）とき */
   onDragArm: (on: boolean) => void = () => {};
-  /** 掴んだ点からの床方向の移動量（メートル） */
-  onDragMove: (dx: number, dz: number) => void = () => {};
+  /** 掴んだ点からの移動量（メートル）。dy は真横の視点で縦に動かした量（高さ）。真上や斜めの視点では 0 */
+  onDragMove: (dx: number, dz: number, dy: number) => void = () => {};
   onDragEnd: () => void = () => {};
   /** 毎フレーム、描画の直前に呼ばれる */
   onBeforeRender: () => void = () => {};
@@ -176,6 +188,11 @@ export class Stage {
   private planks = plankTexture();
   private concrete = concreteTexture();
   private saved: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
+  /** 図面に近い見え方（狭い画角）か */
+  private flat = false;
+  private grid = new THREE.Group();
+  private gridMats: THREE.LineBasicMaterial[] = [];
+  private ring: THREE.LineLoop;
 
   constructor(private canvas: HTMLCanvasElement) {
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }));
@@ -258,6 +275,31 @@ export class Stage {
     this.scene.add(rug);
     this.scene.add(buildThrone());
 
+    // セッティングのカスタムで出す床のマス目（細線 10cm・太線 50cm）と、ドラッグ中の円の道筋
+    const minor = new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.13, depthWrite: false });
+    const major = new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.38, depthWrite: false });
+    this.gridMats = [minor, major];
+    const lines = (step: number, mat: THREE.LineBasicMaterial, y: number) => {
+      const pts: number[] = [];
+      const x0 = -2, x1 = 2, z0 = -2.3, z1 = 1.7;
+      for (let x = x0; x <= x1 + 1e-6; x += step) pts.push(x, y, z0, x, y, z1);
+      for (let z = z0; z <= z1 + 1e-6; z += step) pts.push(x0, y, z, x1, y, z);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const seg = new THREE.LineSegments(g, mat);
+      seg.renderOrder = 2;
+      return seg;
+    };
+    this.grid.add(lines(0.1, minor, 0.011), lines(0.5, major, 0.012));
+    this.grid.visible = false;
+    this.scene.add(this.grid);
+    const ringPts: THREE.Vector3[] = [];
+    for (let k = 0; k < 160; k++) ringPts.push(new THREE.Vector3(Math.sin((k / 160) * Math.PI * 2), 0.014, Math.cos((k / 160) * Math.PI * 2)));
+    this.ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ringPts), new THREE.LineBasicMaterial({ color: '#ff9a3c', transparent: true, opacity: 0.9, depthWrite: false }));
+    this.ring.renderOrder = 3;
+    this.ring.visible = false;
+    this.scene.add(this.ring);
+
     // カメラ操作（1 本指: 回転 / 2 本指: ズーム・移動）
     const c = (this.controls = new OrbitControls(this.camera, canvas));
     c.enableDamping = true;
@@ -277,7 +319,10 @@ export class Stage {
   setBackdrop(id: string) {
     const b = BACKDROPS[id] ?? BACKDROPS.studio;
     this.scene.background = new THREE.Color(b.bg);
-    this.scene.fog = new THREE.Fog(b.bg, 4.5, 13);
+    for (const m of this.gridMats) m.color.set(b.plain ? '#20242c' : '#ffffff');
+    // 図面に近い見え方では遠くから見るので、霧もその分だけ遠ざける
+    const k = this.flat ? FLAT_K : 1;
+    this.scene.fog = new THREE.Fog(b.bg, 4.5 * k, 13 * k);
     this.scene.environmentIntensity = b.env * (REAL.env ? REAL.envIntensity : 1);
     this.floorMat.color.set(b.floor);
     this.floorMat.roughness = b.floorRough;
@@ -304,7 +349,52 @@ export class Stage {
 
   preset(p: CameraPreset) {
     const s = PRESETS[p];
-    this.flyTo(new THREE.Vector3(...s.pos), new THREE.Vector3(...s.target));
+    const target = new THREE.Vector3(...s.target);
+    const pos = new THREE.Vector3(...s.pos);
+    if (this.flat) pos.sub(target).multiplyScalar(FLAT_K).add(target);
+    this.saved = null;
+    this.flyTo(pos, target);
+  }
+
+  /**
+   * 小物を出すかの距離の判定に使う目の位置。図面に近い見え方では遠くから見ているが、
+   * 画面の上の大きさはふつうの画角で近くから見たときと同じなので、その距離に換算する。
+   */
+  detailEye() {
+    if (!this.flat) return this.camera.position;
+    return this.camera.position.clone().sub(this.controls.target).divideScalar(FLAT_K).add(this.controls.target);
+  }
+
+  /** 床のマス目を出す・消す */
+  setGrid(on: boolean) {
+    this.grid.visible = on;
+  }
+
+  /** ドラッグ中の円の道筋（中心・半径）。null で消す */
+  showRing(center: { x: number; z: number } | null, r = 0) {
+    this.ring.visible = !!center && r > 0.01;
+    if (center) {
+      this.ring.position.set(center.x, 0, center.z);
+      this.ring.scale.set(r, 1, r);
+    }
+  }
+
+  /**
+   * 図面に近い見え方（狭い画角で遠くから）にする・戻す。視点は next の向きへ飛ぶ。
+   * 真横の視点が水平になるよう、見下ろし角の制限もこの間だけ外す。
+   */
+  setFlat(on: boolean, next: CameraPreset) {
+    this.flat = on;
+    this.saved = null;
+    this.controls.maxDistance = on ? 8 * FLAT_K : 8;
+    this.controls.minDistance = on ? 0.35 * FLAT_K : 0.35;
+    this.controls.maxPolarAngle = on ? Math.PI / 2 : Math.PI / 2 - 0.04;
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog) {
+      fog.near = 4.5 * (on ? FLAT_K : 1);
+      fog.far = 13 * (on ? FLAT_K : 1);
+    }
+    this.preset(next);
   }
 
   /**
@@ -374,6 +464,7 @@ export class Stage {
       t0: performance.now(), ms,
       fromPos: this.camera.position.clone(), toPos: pos.clone(),
       fromTarget: this.controls.target.clone(), toTarget: target.clone(),
+      fromFov: this.camera.fov, toFov: this.flat ? FLAT_FOV : FOV,
     };
     this.controls.enabled = false;
   }
@@ -385,6 +476,10 @@ export class Stage {
       const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
       this.camera.position.lerpVectors(f.fromPos, f.toPos, e);
       this.controls.target.lerpVectors(f.fromTarget, f.toTarget, e);
+      if (f.fromFov !== f.toFov) {
+        this.camera.fov = f.fromFov + (f.toFov - f.fromFov) * e;
+        this.camera.updateProjectionMatrix();
+      }
       this.camera.lookAt(this.controls.target);
       if (t >= 1) {
         this.fly = null;
@@ -419,12 +514,16 @@ export class Stage {
     // パーツのドラッグ移動。掴めるのは dragStart が点を返したとき（セッティングのモードで選んだパーツ）だけ。
     // immediateDrag なら押した瞬間に掴む。そうでなければ長押し（約 0.35 秒、ほぼ動かさない）か Shift / Alt で掴み、
     // それまではふつうに視点を回す（かつやさんの指摘: 視点を回そうとしたらバスドラムが動いた）
-    let drag: { id: number; plane: THREE.Plane; origin: THREE.Vector3; orbit: boolean } | null = null;
+    let drag: { id: number; plane: THREE.Plane; origin: THREE.Vector3; orbit: boolean; side: boolean } | null = null;
     let pending: { id: number; x: number; y: number; timer: number; grab: THREE.Vector3 } | null = null;
     const HOLD_MS = 350, HOLD_SLOP = 6;
     const begin = (id: number, grab: THREE.Vector3, orbit: boolean) => {
-      // 掴んだ高さの水平面上を滑らせる。視点の操作はドラッグの間だけ止める
-      drag = { id, plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -grab.y), origin: grab, orbit };
+      // 掴んだ高さの水平面上を滑らせる。真横に近い視点では、画面に平行な縦の面の上で動かす（縦の動きは高さ）。
+      // 視点の操作はドラッグの間だけ止める
+      const look = this.camera.getWorldDirection(new THREE.Vector3());
+      const side = Math.abs(look.y) < 0.5;
+      const normal = side ? new THREE.Vector3(look.x, 0, look.z).normalize() : new THREE.Vector3(0, 1, 0);
+      drag = { id, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, grab), origin: grab, orbit, side };
       this.controls.enabled = false;
       try { el.setPointerCapture(id); } catch { /* 指がもう離れている */ }
       el.style.cursor = 'grabbing';
@@ -458,9 +557,9 @@ export class Stage {
       if (!drag || e.pointerId !== drag.id) return;
       e.stopImmediatePropagation();
       const ray = aim(e).ray;
-      if (Math.abs(ray.direction.y) < 0.06) return; // ほぼ水平な視線では位置が定まらない
+      if (!drag.side && Math.abs(ray.direction.y) < 0.06) return; // ほぼ水平な視線では床の上の位置が定まらない
       const p = ray.intersectPlane(drag.plane, new THREE.Vector3());
-      if (p) this.onDragMove(p.x - drag.origin.x, p.z - drag.origin.z);
+      if (p) this.onDragMove(p.x - drag.origin.x, p.z - drag.origin.z, drag.side ? p.y - drag.origin.y : 0);
     }, { capture: true });
     const drop = (e: PointerEvent) => {
       if (pending && e.pointerId === pending.id) cancelPending();

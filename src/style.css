@@ -115,3 +115,9 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 #fatal { position: fixed; inset: 0; z-index: 20; margin: 0; padding: 24px max(24px, env(safe-area-inset-left)); background: #0c0d10; color: #ffb4a8; font: 12px/1.6 ui-monospace, monospace; white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
 
 #boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(243, 241, 236, 0.55); font-size: 13px; letter-spacing: 0.08em; pointer-events: none; }
+
+/* セッティングのカスタム: 動かし方の切り替え・視点のボタン列 */
+.seg { display: flex; gap: 4px; }
+.seg.wrap { flex-wrap: wrap; margin-bottom: 6px; }
+.seg .pill { flex: 1; min-height: 34px; font-size: 12px; padding: 0 6px; }
+.pill.on { border-color: var(--accent); color: var(--accent); }
