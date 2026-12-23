@@ -1,5 +1,5 @@
 import {
-  CYMBAL_SIZES, DRUM_SIZES, FINISH_LABEL, HARDWARE_LABEL, HEAD_LABEL, KIND_LABEL, MAKERS, MAKER_LABEL, SHELL_SWATCHES, SNARE_LABEL,
+  CYMBAL_SIZES, DRUM_SIZES, FINISH_LABEL, HARDWARE_LABEL, HEAD_LABEL, KIND_LABEL, MAKERS, MAKER_LABEL, SHELL_SWATCHES, SNARE_LABEL, TOM_MOUNT_LABEL,
   clamp, faceThrone, itemTitle, placementLimits,
   type CymbalItem, type CymbalKind, type DrumItem, type ItemKind, type Kit, type KitItem, type ShellFinish,
 } from './model';
@@ -261,6 +261,14 @@ export class UI {
       section('深さ', stepper(item.depth, size.depth, (n) => this.act.edit((it) => { (it as DrumItem).depth = n; })));
       section('ヘッド', chips(HEAD_LABEL, ['coated', 'clear', 'dot', 'black', 'calf'], item.head,
         (k) => this.act.edit((it) => { (it as DrumItem).head = k; })));
+      if (item.kind === 'tom') {
+        const onKick = (item.tomMount ?? 'kick') === 'kick';
+        section('取り付け', chips(TOM_MOUNT_LABEL, ['kick', 'stand'], item.tomMount ?? 'kick',
+          (k) => this.act.edit((it) => { (it as DrumItem).tomMount = k; })),
+          h('div', { class: 'sec-note' }, onKick
+            ? 'バスドラムのホルダーに載せます（バスドラムから離すとスタンドになります。ホルダーに載るのは 2 つまで）'
+            : '床に立てたスタンドに付けます'));
+      }
       if (item.kind === 'snare') {
         // スネアの胴はスネアだけの設定。「ほかの太鼓と同じ色」のときだけキットの色に従う
         const kind = item.snareShell ?? 'matched';

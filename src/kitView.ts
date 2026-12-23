@@ -300,7 +300,7 @@ export class KitView {
         const kr = (kick.diameter * INCH) / 2;
         if (hasPart('th_head_chrome')) {
           // ホルダーに載るのは 2 つまで。3 つ目からは単独スタンド
-          if (!kickToms(this.kit, kick).some((t) => t.id === item.id)) boomStand(bag, standFoot(attach, 0.3), attach, yaw);
+          if (!kickToms(this.kit, kick).some((t) => t.id === item.id)) boomStand(bag, tomStandFoot(this.kit, item, attach), attach, yaw);
           bag.flush(node.stand);
           return;
         }
@@ -317,7 +317,7 @@ export class KitView {
         bag.add(chrome, rod(elbow, attach, 0.0065));
         bag.add(chrome, ball(attach, 0.012));
       } else {
-        boomStand(bag, standFoot(attach, 0.3), attach, yaw);
+        boomStand(bag, tomStandFoot(this.kit, item, attach), attach, yaw);
       }
     } else {
       // フロアタムの 3 本脚
@@ -345,6 +345,28 @@ export class KitView {
 export { kickMountFor, kickToms } from './build/mount';
 
 /** 奏者から見て外側へ dist だけ離れた床上の点（スタンドの足元） */
+/**
+ * スタンドに付けたタムの脚の位置。近くにバスドラムがあれば、その左右の少し前に立てる
+ * （DW 公式の 5 点キットの写真では、タムスタンドはバスドラムの両脇に立ち、腕を内側へ伸ばしている）。
+ * standFoot のままだとバスドラムの前（客席側）に立ち、腕がフロントヘッドの前を横切ってしまう。
+ */
+export function tomStandFoot(kit: Kit, tom: DrumItem, attach: THREE.Vector3) {
+  let kick: DrumItem | null = null;
+  let best = 0.7;
+  for (const i of kit.items) {
+    if (i.type !== 'drum' || i.kind !== 'kick') continue;
+    const d = Math.hypot(i.x - tom.x, i.z - tom.z);
+    if (d < best) {
+      best = d;
+      kick = i;
+    }
+  }
+  if (!kick) return standFoot(attach, 0.3);
+  const kr = (kick.diameter * INCH) / 2;
+  const sx = Math.sign(tom.x - kick.x) || 1;
+  return v(kick.x + sx * (kr + 0.2), 0, Math.max(attach.z + 0.1, kick.z));
+}
+
 export function standFoot(p: THREE.Vector3, dist: number) {
   const d = v(p.x - THRONE.x, 0, p.z - (THRONE.z + 0.5));
   if (d.lengthSq() < 1e-4) d.set(0, 0, 1);

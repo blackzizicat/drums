@@ -6,6 +6,7 @@ const RAD = Math.PI / 180;
 
 /** タムを載せるバスドラム（近くにあれば）。なければ単独スタンドになる。 */
 export function kickMountFor(kit: Kit, tom: DrumItem): DrumItem | null {
+  if (tom.tomMount === 'stand') return null;
   let best: DrumItem | null = null;
   let bestD = 0.45;
   for (const i of kit.items) {

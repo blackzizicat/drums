@@ -30,7 +30,11 @@ export interface DrumItem extends Placement {
   snareShell?: SnareShell;
   /** スネアだけの胴の色（snareShell が 'paint' のとき） */
   shellColor?: { color: string; finish: ShellFinish };
+  /** タムの取り付け。'kick' = 近くのバスドラムのホルダー（なければスタンド）、'stand' = 単独のスタンド。未指定は 'kick' */
+  tomMount?: TomMount;
 }
+
+export type TomMount = 'kick' | 'stand';
 
 export interface CymbalItem extends Placement {
   type: 'cymbal';
@@ -72,6 +76,8 @@ export const HEAD_LABEL: Record<HeadType, string> = {
   black: 'ブラック',
   calf: 'カーフスキン',
 };
+
+export const TOM_MOUNT_LABEL: Record<TomMount, string> = { kick: 'バスドラム', stand: 'スタンド' };
 
 export const SNARE_LABEL: Record<SnareShell, string> = {
   brass: '金属（金）',

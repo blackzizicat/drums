@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { cymbalHeight } from './build/cymbal';
-import { kickMountFor, standFoot } from './kitView';
+import { kickMountFor, standFoot, tomStandFoot } from './kitView';
 import { INCH, THRONE, itemTitle, type Kit, type KitItem } from './model';
 
 // パーツ同士の重なり判定。
@@ -60,8 +60,7 @@ function hit(a: Cyl[], b: Cyl[]) {
 }
 
 /** ブームスタンドの支柱とブーム */
-function boomColliders(attach: THREE.Vector3): Cyl[] {
-  const base = standFoot(attach, 0.3);
+function boomColliders(attach: THREE.Vector3, base = standFoot(attach, 0.3)): Cyl[] {
   const top = new THREE.Vector3(base.x, Math.max(0.4, attach.y - 0.12), base.z);
   return [cylinder(new THREE.Vector3(base.x, 0.05, base.z), top, 0.013), cylinder(top, attach, 0.008)];
 }
@@ -99,7 +98,8 @@ function collidersOf(item: KitItem, kit: Kit): Cyl[] {
   } else if (item.kind === 'floor') {
     out.push(cylinder(bottom, v(bottom.x, 0.02, bottom.z), R + 0.03)); // 脚の内側
   } else if (!kickMountFor(kit, item)) {
-    out.push(...boomColliders(v(0, -D / 2, R + 0.03).applyMatrix4(body)));
+    const at = v(0, -D / 2, R + 0.03).applyMatrix4(body);
+    out.push(...boomColliders(at, tomStandFoot(kit, item, at)));
   }
   return out;
 }
