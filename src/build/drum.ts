@@ -14,6 +14,12 @@ import {
 } from './materials';
 import { STRAINERS } from './strainers';
 
+/**
+ * タム・スネアのテンションボルトの軸の、R（ヘッドの半径）からのずれ。胴の表面（R - 3mm）からは 20mm。
+ * TAMA MSL-SCT の部品写真（台座の下から約 18mm + ガスケット）に合わせた。フープの耳もこの位置に穴が来る
+ */
+export const ROD_OFF = 0.017;
+
 export function lugCount(kind: DrumKind, diameter: number, kit?: Kit) {
   const own = kit ? makerSpec(kit).lugs?.(kind, diameter) : undefined;
   if (own) return own;
@@ -78,7 +84,7 @@ function tripleFlange(t: number, dip: number, round = false, gate = false): [num
   const cz = TRUE_HOOP_TOP - ri - t, cx = wo + ri;
   const B = -TRUE_HOOP_BOTTOM;
   const lerp = (p: number, q: number) => p + (q - p) * dip;
-  const out = lerp(wo + 0.0028, 0.0155);       // 段（耳）の先。ボルトの軸は R から 0.0105
+  const out = lerp(wo + 0.0028, ROD_OFF + 0.005); // 段（耳）の先。ボルトの軸は R から ROD_OFF
   const yl = lerp(-0.0082, -TRUE_HOOP_SEAT);   // 段（耳）の上面
   const fr = 0.0011, fo = 0.0009, n = 12, m = 8;
   const pts: [number, number][] = [[wi + 0.0006, yl - t - fr * 0.6], [wi, yl - t + fr * 0.2]];
@@ -137,7 +143,7 @@ type Gate = { centers: number[]; half: number; y0: number; y1: number };
  */
 function sweepHoop(R: number, y0: number, side: 1 | -1, rodAngles: number[], rep: number,
   profAt: (s: number) => [number, number][], win: number, gate?: Gate) {
-  const rr = R + 0.0105;
+  const rr = R + ROD_OFF;
   const TAU = Math.PI * 2;
   const set = new Set<number>();
   const coarse = Math.max(128, Math.round((TAU * R) / 0.004));
@@ -265,7 +271,7 @@ function diecastProfile(ear: number, notch: number, gate = false): [number, numb
   const wi = 0.004, wo = 0.0082, top = 0.0068, B = -0.0185;
   const lip = 0.0118 - (0.0118 - (wo + 0.0006)) * notch;   // 上の縁の先
   const shelfTop = -DIECAST_SEAT;
-  const shelf = 0.0106 + (0.0158 - 0.0106) * ear;          // 棚（耳）の先
+  const shelf = 0.0106 + (ROD_OFF + 0.0053 - 0.0106) * ear;  // 棚（耳）の先（ボルトの軸より 5mm 外）
   const c = 0.0013, n = 4;
   const pts: [number, number][] = [];
   const arc = (cx: number, cy: number, r: number, a0: number, a1: number) => {
@@ -606,7 +612,7 @@ export function buildDrumBody(item: DrumItem, kit: Kit) {
   // 中央に 1 個のラグを置き、上下から長いボルトをねじ込む（浅いスネアと同じ形）。
   // 一体型（YAMAHA）は上下を 1 本のラグでつなぐ。橋形（Pearl）は両端近くの小さな足で胴に留まる。
   const n = lugCount(item.kind, item.diameter, kit);
-  const rodR = isKick ? R + 0.021 : R + 0.0105;
+  const rodR = isKick ? R + 0.021 : R + ROD_OFF;
   const style = spec.lug;
   const lugAt = isKick ? 0.088 : 0.06; // 片側用ラグの中心の、ヘッド面からの距離
   const side1 = sideLug(style, isKick);

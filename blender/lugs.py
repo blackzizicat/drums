@@ -8,7 +8,7 @@
 座標: 原点 = 胴の表面、+X = 外向き、+Z = ヘッド（フープ）側。glTF では Z → Y になり、drum.ts の ringM でそのまま置ける。
   片側用ラグは Z = 0 がフープ側の端（ここからテンションボルトがねじ込まれる）で、胴の中央へ向かって -Z に伸びる。
   タレット（DW・Canopus）は Z = 0 が中心で、上下どちらからもボルトが入る。
-  ロッドの軸は胴の表面から X = 13.5mm（タム・スネア、drum.ts の rodR = R + 0.0105）、バスドラムは 24mm（rodR = R + 0.021）。
+  ロッドの軸は胴の表面から X = 20mm（タム・スネア、drum.ts の rodR = R + ROD_OFF = R + 0.017）、バスドラムは 24mm（rodR = R + 0.021）。
 
 部品（GLB のノード名。_kick はバスドラム用）:
   lug_turret_single DW のタム・バスドラム用: 同じ本体から筒がフープ側へだけ突き出る（原点は筒の端）
@@ -42,7 +42,7 @@ QUICK = '--quick' in ARGS
 S.QUICK = QUICK
 
 GLB = os.path.join(S.ROOT, 'public', 'models', 'lug-parts.glb')
-ROD = {'': 0.0135, '_kick': 0.024}   # 胴の表面からロッドの軸まで
+ROD = {'': 0.0200, '_kick': 0.024}   # 胴の表面からロッドの軸まで（drum.ts の ROD_OFF = R + 0.017、バスドラムは R + 0.021）
 FACES = 1000   # remesh 後の四角形の数で指定（三角形にすると約 2 倍）
 
 
