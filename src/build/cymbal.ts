@@ -4,7 +4,8 @@ import { Bag, ball, cyl, rod, v } from './geo';
 import { cymbalMaterial, feltMaterial, standMaterial } from './materials';
 import { CYMBAL_GLB, partTextures } from './parts';
 
-const BELL: Record<CymbalKind, number> = { ride: 0.25, crash: 0.2, splash: 0.22, hihat: 0.22, china: 0.24 };
+// カップの半径 / 縁の半径。MEINL の 18" クラッシュの公式写真でカップの直径は全体の約 0.26（以前の 0.2 は小さすぎた）。ほかは目分量
+const BELL: Record<CymbalKind, number> = { ride: 0.3, crash: 0.27, splash: 0.3, hihat: 0.31, china: 0.3 };
 const THICK = 0.0013;
 
 /** シンバルの全高（カップ頂点〜エッジ） */

@@ -615,17 +615,19 @@ export interface CymbalTextures {
 }
 
 // 画像を使うときの仕上げごとの色と異方性（粗さは画像に入っている）
+// 色は MEINL の公式写真の青銅（B20）に合わせて、黄色を抑えたシャンパンゴールド（以前は黄色すぎた）
 const CYMBAL_GLB_LOOK: Record<CymbalFinish, { color: string; aniso: number }> = {
-  standard: { color: '#e8c070', aniso: 0.55 },
-  brilliant: { color: '#f5cb66', aniso: 0.35 },
-  dry: { color: '#9c8458', aniso: 0.1 },
+  standard: { color: '#dcbb84', aniso: 0.7 },
+  brilliant: { color: '#ead09c', aniso: 0.5 },
+  dry: { color: '#93805c', aniso: 0.1 },
 };
 
 export function cymbalMaterial(finish: CymbalFinish, glb?: CymbalTextures | null) {
   if (glb) {
     return cached(`cymbal-glb-${finish}`, () => {
       const look = CYMBAL_GLB_LOOK[finish];
-      const g = 1 / glb.normalGain;
+      // ハンマー痕の凹凸を画像どおりの 2 倍に（アプリの画面で痕が見えにくかった。公式写真では光の帯の中ではっきり見える）
+      const g = 2 / glb.normalGain;
       return new THREE.MeshPhysicalMaterial({
         color: look.color, metalness: 1, roughness: 1,
         map: glb.map, normalMap: glb.normalMap, normalScale: new THREE.Vector2(g, g), roughnessMap: glb.roughnessMap,

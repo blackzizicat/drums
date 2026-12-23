@@ -35,7 +35,7 @@ GLB = os.path.join(S.ROOT, 'public', 'models', 'cymbal-parts.glb')
 
 W, HR = 2048, 1024        # 横（周）、縦（半径）の画素数
 R_REF = 0.2286            # 寸法の基準にする 18 インチの半径（ほかの大きさでは比例して伸び縮みする）
-BELL = 0.21               # カップの半径 / 縁の半径（cymbal.ts の crash と ride の間）
+BELL = 0.28               # カップの半径 / 縁の半径（cymbal.ts の各種類の平均。MEINL の 18" の公式写真でカップの直径は全体の約 0.26）
 PITCH = 0.0009            # レイジングの溝の間隔（m）
 NORMAL_GAIN = 4.0         # 法線マップの傾きを何倍にして保存するか（JPEG の 8 ビットで細かい傾きが潰れないように。アプリは normalScale = 1 / NORMAL_GAIN）
 
@@ -130,31 +130,33 @@ def make_maps():
     rng = np.random.default_rng(1203)
     bell = BELL * R_REF
     # レイジング + ハンマー痕（standard・brilliant）
-    h, band = lathing(rng, 4.5e-6)
-    h, dim = hammer(rng, h, bell + 0.004, R_REF * 0.975, (0.0030, 0.0048), (35e-6, 70e-6))
-    h, dimb = hammer(rng, h, 0.014, bell - 0.002, (0.0016, 0.0024), (12e-6, 25e-6))
+    h, band = lathing(rng, 6e-6)
+    # ハンマー痕は公式写真で光の帯の中にはっきり見える深さ（以前の 2.5 倍）
+    h, dim = hammer(rng, h, bell + 0.004, R_REF * 0.975, (0.0030, 0.0048), (90e-6, 180e-6))
+    h, dimb = hammer(rng, h, 0.014, bell - 0.002, (0.0016, 0.0024), (30e-6, 60e-6))
     dim = dim + dimb
     nor_lathed = normal_map(h)
-    dn = np.clip(-dim / 60e-6, 0, 1)  # 痕の深さ 0〜1
+    dn = np.clip(-dim / 150e-6, 0, 1)  # 痕の深さ 0〜1
     ez = edge_zone()
     bandv = (band - band.mean()) * np.ones((1, W))
     out = {}
     col = 0.93 + 0.035 * bandv - 0.05 * dn
-    rough = 0.30 + 0.05 * bandv + 0.05 * dn
-    out['standard'] = (col, nor_lathed, rough * (1 - ez) + 0.52 * ez)
+    # 写真では映り込みがはっきり見えるので、粗さは低め（以前は 0.30 でぼやけていた）
+    rough = 0.17 + 0.04 * bandv + 0.04 * dn
+    out['standard'] = (col, nor_lathed, rough * (1 - ez) + 0.36 * ez)
     col = 0.975 + 0.015 * bandv - 0.025 * dn
-    rough = 0.10 + 0.02 * bandv + 0.02 * dn
-    out['brilliant'] = (col, nor_lathed, rough * (1 - ez) + 0.34 * ez)
+    rough = 0.05 + 0.015 * bandv + 0.015 * dn
+    out['brilliant'] = (col, nor_lathed, rough * (1 - ez) + 0.22 * ez)
     # ドライ: 削らない地肌に、深く細かいハンマー痕と焼けのむら
     rng = np.random.default_rng(1207)
     h = np.zeros((HR, W))
-    h, dim = hammer(rng, h, bell + 0.003, R_REF * 0.975, (0.0022, 0.0040), (60e-6, 120e-6), spacing=1.45)
-    h, dimb = hammer(rng, h, 0.012, bell - 0.002, (0.0014, 0.0022), (25e-6, 45e-6), spacing=1.5)
+    h, dim = hammer(rng, h, bell + 0.003, R_REF * 0.975, (0.0022, 0.0040), (120e-6, 220e-6), spacing=1.45)
+    h, dimb = hammer(rng, h, 0.012, bell - 0.002, (0.0014, 0.0022), (50e-6, 90e-6), spacing=1.5)
     dim = dim + dimb
     grain = S.filtered_noise(HR, W, 1.2, rng, aniso=(1.0, 1.0))
     h = h + grain * 1.5e-6
     nor_dry = normal_map(h)
-    dn = np.clip(-dim / 120e-6, 0, 1)
+    dn = np.clip(-dim / 200e-6, 0, 1)
     patina = S.filtered_noise(HR, W, 14, rng, aniso=(5.0, 1.0))  # 周方向に長い焼けのむら
     spots = np.clip(S.filtered_noise(HR, W, 5, rng), 0, None)
     col = 0.62 + 0.08 * patina - 0.12 * dn - 0.10 * spots
