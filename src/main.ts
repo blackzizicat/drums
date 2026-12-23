@@ -3,7 +3,7 @@ import { anyOverlap, findOverlaps } from './collide';
 import { KitView } from './kitView';
 import { createItem, faceThrone, itemTitle, loadKit, placementLimits, presetKit, saveKit, clamp, type Kit, type KitItem } from './model';
 import { BACKDROPS, Stage } from './stage';
-import { UI } from './ui';
+import { UI, type Mode } from './ui';
 import { loadRealAssets } from './assets';
 import { loadParts } from './build/parts';
 
@@ -19,20 +19,32 @@ stage.onBeforeRender = () => view.updateDetail(stage.camera.position);
 
 let selectedId: string | null = null;
 const selected = () => kit.items.find((i) => i.id === selectedId) ?? null;
+// 閲覧モードではパーツに触れない。カスタムは「ドラムのカスタム」「セッティングのカスタム」のモードに入ってから
+let mode: Mode = 'view';
 
 function select(id: string) {
+  if (mode === 'view') return;
   const item = kit.items.find((i) => i.id === id);
   const sphere = view.focusSphere(id);
   if (!item || !sphere) return;
   selectedId = id;
-  ui.showEdit(item, kit);
+  ui.showEdit(item, kit, mode);
   stage.focus(sphere, (from) => view.occlusion(id, from, sphere));
 }
 
+/** パーツの編集を終えて、いまのモードの最初の画面へ */
 function backToOverview() {
   selectedId = null;
-  ui.showOverview();
+  if (mode === 'view') ui.showOverview();
+  else ui.showModeHome(mode);
   stage.unfocus();
+}
+
+function setMode(m: Mode) {
+  mode = m;
+  // セッティングのモードでは、選んだパーツをそのままドラッグで動かせる（長押しは要らない）
+  stage.immediateDrag = m === 'setting';
+  backToOverview();
 }
 
 /** サイズ変更などで可動範囲を外れた値を収める */
@@ -70,6 +82,7 @@ async function shareImage(dataUrl: string) {
 
 const ui = new UI({
   camera: (p) => stage.preset(p),
+  mode: setMode,
   nextBackdrop: () => {
     const ids = Object.keys(BACKDROPS);
     kit.background = ids[(ids.indexOf(kit.background) + 1) % ids.length];
@@ -180,6 +193,7 @@ function applyDrag() {
 }
 
 stage.dragStart = (raycaster) => {
+  if (mode !== 'setting') return null; // 位置を変えるのはセッティングのモードだけ
   const item = selected();
   const hit = view.pickHit(raycaster);
   if (!item || !hit || hit.id !== item.id) return null;

@@ -6,13 +6,20 @@ import {
 import type { CameraPreset } from './stage';
 import { MAKER_SPECS } from './build/makers';
 
+/** 画面のモード。view = 閲覧（視点の操作だけ）、drum = ドラムのカスタム（サイズ・ヘッド・色など）、
+ * setting = セッティングのカスタム（位置・高さ・向き、追加・削除） */
+export type Mode = 'view' | 'drum' | 'setting';
+
 export interface UIActions {
   camera(p: CameraPreset): void;
+  /** モードを切り替える（view へ戻ると選択も解く） */
+  mode(m: Mode): void;
   nextBackdrop(): string; // 次の背景へ切り替え、その名前を返す
   add(kind: ItemKind): void;
   shot(): void;
   share(): void;
   reset(): void;
+  /** パーツの編集を終えて、いまのモードの最初の画面へ戻る */
   done(): void;
   remove(): void;
   /** 選択中パーツを書き換える。moved=true は位置の変更。 */
@@ -58,25 +65,48 @@ export class UI {
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), 1600);
   }
 
-  // ───────── 全景ビュー ─────────
+  // ───────── 閲覧モード ─────────
+  /** 閲覧: 視点の操作と撮影だけ。パーツには触れない。カスタムは 2 つのボタンからモードに入る */
   showOverview() {
     this.closeOverlay();
+    this.cameraRail();
+    this.right.className = 'col right rail wide';
+    this.right.replaceChildren(
+      h('button', { class: 'pill accent tall', onclick: () => this.act.mode('drum') }, 'ドラムの', h('br'), 'カスタム'),
+      h('button', { class: 'pill accent tall', onclick: () => this.act.mode('setting') }, 'セッティング', h('br'), 'のカスタム'),
+      h('div', { class: 'rail-gap' }),
+      h('button', { class: 'pill', onclick: () => this.act.shot() }, '撮影'),
+      h('button', { class: 'pill', onclick: () => this.act.share() }, 'シェア'),
+    );
+    this.hint('ドラッグで視点を回転・ピンチでズーム');
+  }
+
+  /** カスタムのモードの最初の画面（パーツを選ぶ前） */
+  showModeHome(mode: Exclude<Mode, 'view'>) {
+    this.closeOverlay();
+    this.cameraRail();
+    this.right.className = 'col right rail wide';
+    const items: Node[] = [h('div', { class: 'rail-label' }, mode === 'drum' ? 'ドラムのカスタム' : 'セッティング')];
+    if (mode === 'setting') {
+      items.push(
+        h('button', { class: 'pill', onclick: () => this.openAddMenu() }, '＋ 追加'),
+        h('button', { class: 'pill quiet', onclick: () => this.act.reset() }, 'リセット'),
+        h('div', { class: 'rail-gap' }),
+      );
+    }
+    items.push(h('button', { class: 'pill accent', onclick: () => this.act.mode('view') }, '完了'));
+    this.right.replaceChildren(...items);
+    this.hint(mode === 'drum' ? 'カスタムするパーツをタップ' : '動かすパーツをタップ');
+  }
+
+  private cameraRail() {
     this.left.className = 'col left rail';
-    this.right.className = 'col right rail';
     this.left.replaceChildren(
       h('div', { class: 'rail-label' }, 'カメラ'),
       ...CAMERAS.map(([p, label]) => h('button', { class: 'pill', onclick: () => this.act.camera(p) }, label)),
       h('div', { class: 'rail-gap' }),
       h('button', { class: 'pill', onclick: () => this.toast(`背景: ${this.act.nextBackdrop()}`) }, '背景'),
     );
-    this.right.replaceChildren(
-      h('button', { class: 'pill accent', onclick: () => this.openAddMenu() }, '＋ 追加'),
-      h('button', { class: 'pill', onclick: () => this.act.shot() }, '撮影'),
-      h('button', { class: 'pill', onclick: () => this.act.share() }, 'シェア'),
-      h('div', { class: 'rail-gap' }),
-      h('button', { class: 'pill quiet', onclick: () => this.act.reset() }, 'リセット'),
-    );
-    this.hint('パーツをタップして編集');
   }
 
   private hint(text: string) {
@@ -118,13 +148,29 @@ export class UI {
   }
 
   // ───────── 編集ビュー ─────────
-  showEdit(item: KitItem, kit: Kit) {
+  showEdit(item: KitItem, kit: Kit, mode: Exclude<Mode, 'view'>) {
     this.closeOverlay();
-    this.hint('ドラッグで視点を回転・長押ししてからドラッグでパーツを移動');
-    this.left.className = 'col left panel';
+    if (mode === 'setting') {
+      // セッティング: 左に配置のスライダー、右は名前と削除・戻るだけ。選んだパーツはドラッグで動かせる
+      this.hint('パーツをドラッグして移動・ほかの所のドラッグで視点を回転');
+      this.left.className = 'col left panel';
+      this.renderPlacement(item);
+      this.right.className = 'col right panel compact';
+      this.right.replaceChildren(
+        h('div', { class: 'panel-title' }, itemTitle(item)),
+        h('div', { class: 'sec-note' }, 'サイズや色は「ドラムのカスタム」で変えます'),
+        h('div', { class: 'row foot' },
+          h('button', { class: 'pill danger', onclick: () => this.act.remove() }, '削除'),
+          h('button', { class: 'pill accent grow', onclick: () => this.act.done() }, '戻る'),
+        ),
+      );
+      return;
+    }
+    // ドラムのカスタム: 右にサイズ・ヘッド・色など。位置は変えない（パーツは動かない）
+    this.hint('ドラッグで視点を回転');
+    this.cameraRail();
     this.right.className = 'col right panel';
     this.right.replaceChildren();
-    this.renderPlacement(item);
     this.renderDetail(item, kit);
   }
 
@@ -264,8 +310,7 @@ export class UI {
       h('div', { class: 'panel-title' }, itemTitle(item)),
       body,
       h('div', { class: 'row foot' },
-        h('button', { class: 'pill danger', onclick: () => this.act.remove() }, '削除'),
-        h('button', { class: 'pill accent grow', onclick: () => this.act.done() }, '完了'),
+        h('button', { class: 'pill accent grow', onclick: () => this.act.done() }, '戻る'),
       ),
     );
   }

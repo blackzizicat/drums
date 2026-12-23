@@ -156,6 +156,8 @@ export class Stage {
   onTap: (raycaster: THREE.Raycaster) => void = () => {};
   /** 指を置いた位置がドラッグできるパーツなら、その掴んだ点を返す */
   dragStart: (raycaster: THREE.Raycaster) => THREE.Vector3 | null = () => null;
+  /** true: 選んだパーツを押した瞬間に掴む（セッティングのモード）。false: 長押ししてから掴む */
+  immediateDrag = false;
   /** パーツを掴んだ（true）・離した（false）とき */
   onDragArm: (on: boolean) => void = () => {};
   /** 掴んだ点からの床方向の移動量（メートル） */
@@ -414,9 +416,9 @@ export class Stage {
       return this.raycaster;
     };
 
-    // パーツのドラッグ移動。ふつうのドラッグはいつも視点の回転にする（選んだパーツの上からでも）。
-    // パーツを動かすのは、選んだパーツを長押し（約 0.35 秒、ほぼ動かさない）してから、
-    // または Shift / Alt を押しながらドラッグしたときだけ（かつやさんの指摘: 視点を回そうとしたらバスドラムが動いた）
+    // パーツのドラッグ移動。掴めるのは dragStart が点を返したとき（セッティングのモードで選んだパーツ）だけ。
+    // immediateDrag なら押した瞬間に掴む。そうでなければ長押し（約 0.35 秒、ほぼ動かさない）か Shift / Alt で掴み、
+    // それまではふつうに視点を回す（かつやさんの指摘: 視点を回そうとしたらバスドラムが動いた）
     let drag: { id: number; plane: THREE.Plane; origin: THREE.Vector3; orbit: boolean } | null = null;
     let pending: { id: number; x: number; y: number; timer: number; grab: THREE.Vector3 } | null = null;
     const HOLD_MS = 350, HOLD_SLOP = 6;
@@ -437,7 +439,7 @@ export class Stage {
       if (drag || pending || touches > 0 || this.fly) return;
       const grab = this.dragStart(aim(e));
       if (!grab) return;
-      if (e.shiftKey || e.altKey) {
+      if (this.immediateDrag || e.shiftKey || e.altKey) {
         e.stopImmediatePropagation();
         begin(e.pointerId, grab, false);
         return;
