@@ -36,6 +36,12 @@ const FLAT_K = Math.tan((FOV * Math.PI) / 360) / Math.tan((FLAT_FOV * Math.PI) /
 const PIXEL_RATIO = Math.min(window.devicePixelRatio, 2);
 /** 写真モードで 1 画素あたりに追う光の数。ここまで来たらノイズ除去をかけて止める */
 const PHOTO_SAMPLES = 64;
+/**
+ * iPhone などのタッチ端末では、写真モードの解像度を画面の半分（画素数 1/4）にして、
+ * 仕上がりまでの時間と発熱を抑える（ノイズ除去のあと画面の大きさへ引き伸ばす）。
+ * 決めた値の根拠は実機での計測ではなく見積もり。iPhone で試して調整する
+ */
+const PHOTO_SCALE = matchMedia('(pointer: coarse)').matches ? 0.5 : 1;
 /** 視点が止まってから写真モードに入るまで（ms） */
 const PHOTO_DELAY = 700;
 
@@ -758,6 +764,7 @@ export class Stage {
       const pt = new WebGPUPathTracer(this.renderer);
       pt.maxBounces = 8;
       pt.maxSamples = PHOTO_SAMPLES;
+      pt.renderScale = PHOTO_SCALE;
       pt.minSamples = 2;
       pt.renderDelay = 120;
       pt.fadeDuration = 400;
