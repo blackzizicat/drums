@@ -137,6 +137,27 @@ export class KitView {
     return new THREE.Box3().setFromObject(node.tilt).getBoundingSphere(new THREE.Sphere());
   }
 
+  /**
+   * 周りの映り込み（probes.ts）の撮影の単位。パーツごとに本体の中心と、そのパーツの形（本体・スタンド・
+   * バスドラムなら載っているタムホルダー）を返す
+   */
+  probeTargets(): { id: string; center: THREE.Vector3; objects: THREE.Object3D[]; assign: THREE.Object3D[] }[] {
+    const out: { id: string; center: THREE.Vector3; objects: THREE.Object3D[]; assign: THREE.Object3D[] }[] = [];
+    for (const [id, node] of this.nodes) {
+      const box = new THREE.Box3().setFromObject(node.tilt);
+      if (box.isEmpty()) continue;
+      const objects: THREE.Object3D[] = [node.root, node.stand];
+      const holder = this.holders.get(id);
+      if (holder) objects.push(holder);
+      // 映すのは本体まわり（ラグ・フープ・ホルダー・シンバル）だけ。スタンドの脚は撮った位置から遠く、
+      // 本体の位置で撮った周りを映すと床や暗がりばかり映って黒く見えたので、スタジオの環境のままにする
+      const assign: THREE.Object3D[] = [node.root];
+      if (holder) assign.push(holder);
+      out.push({ id, center: box.getCenter(new THREE.Vector3()), objects, assign });
+    }
+    return out;
+  }
+
   /** 本体（太鼓の胴・シンバル）の箱。選んだ目印をその真下に出す */
   footprint(id: string): THREE.Box3 | null {
     const node = this.nodes.get(id);

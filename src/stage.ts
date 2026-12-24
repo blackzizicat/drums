@@ -5,6 +5,7 @@ import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { buildStudioEquirect } from './studioEnv';
+import { ReflectionProbes } from './probes';
 import { buildThrone } from './build/hardware';
 import { concreteTexture, plankTexture, rugTexture } from './build/materials';
 import { REAL, applySet } from './assets';
@@ -121,6 +122,8 @@ export class Stage {
   photoEnabled = false;
   /** シーンの形の版（変わったら写真モードが取り込み直す） */
   sceneVersion: () => number = () => 0;
+  /** 周りの映り込みを撮るパーツ（kitView.probeTargets） */
+  probeTargets: () => { id: string; center: THREE.Vector3; objects: THREE.Object3D[]; assign: THREE.Object3D[] }[] = () => [];
   /** 写真モードに入る直前（小物をすべて出すなど） */
   beforePhoto: () => void = () => {};
   /** 写真モードの状態が変わったとき。progress は 0〜1 */
@@ -149,6 +152,7 @@ export class Stage {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private photo: { pt: any; version: number; active: boolean; busy: boolean; done: boolean; samples: number } | null | undefined = null;
   private photoLoading = false;
+  private probes: ReflectionProbes | null = null;
   private lastMove = 0;
   private pointerDown = false;
   /** 後処理の重さ（0: すべて、1: 間接光なし、2: 反射もなし） */
@@ -279,6 +283,8 @@ export class Stage {
   /** 描画の準備（WebGPU の初期化と後処理の組み立て）。描画の前に一度だけ待つ */
   async init() {
     await this.renderer.init();
+    // 確認用: ?noprobe で周りの映り込みを止める
+    if (!new URLSearchParams(location.search).has('noprobe')) this.probes = new ReflectionProbes(this.renderer, this.scene, () => this.envMap);
     this.buildPipeline();
     this.resize();
     // 確認用: ?noloop なら描画のループを回さない（撮影スクリプトが snapshot で描く）
@@ -377,6 +383,7 @@ export class Stage {
    * （ヘッドレスのブラウザでは WebGPU の画面への表示ができないため）
    */
   async snapshot(n = 12) {
+    this.probes?.flush(this.sceneVersion(), this.probeTargets());
     const w = this.canvas.width, h = this.canvas.height;
     const rt = new THREE.RenderTarget(w, h, { type: THREE.UnsignedByteType });
     // 後処理の最後でトーンマッピングと sRGB 化は済んでいるので、そのままの値で受ける
@@ -689,6 +696,7 @@ export class Stage {
       this.photo.active = false;
       this.onPhotoState('off');
     }
+    this.probes?.step(this.sceneVersion(), this.probeTargets, now);
     this.onBeforeRender();
     this.pipeline.render();
     this.watchSpeed(now);

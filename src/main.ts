@@ -23,6 +23,7 @@ stage.onBeforeRender = () => view.updateDetail(stage.detailEye());
 // 写真モード（視点が止まったら写真に近い画へ仕上げる）。セッティングのカスタムはマス目の図面なので使わない
 stage.photoEnabled = true;
 stage.sceneVersion = () => view.version;
+stage.probeTargets = () => view.probeTargets();
 stage.beforePhoto = () => view.showAllDetail();
 
 let selectedId: string | null = null;

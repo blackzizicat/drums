@@ -50,6 +50,21 @@ function cymbalGeometry(kind: CymbalKind, diameter: number) {
   const pos = g.attributes.position as THREE.BufferAttribute;
   const uv = g.attributes.uv as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) uv.setY(i, Math.min(1, Math.hypot(pos.getX(i), pos.getZ(i)) / R));
+  // 接線（周の向き）を頂点に持たせる。持たないと描画の側で画素ごとの微分から作り、縁すれすれに見たときに
+  // 長さ 0 になって異方性の反射が無限大の値（黒い点）を出した（周りの映り込みを撮ると全体が黒くなった）
+  const nor = g.attributes.normal as THREE.BufferAttribute;
+  const tan = new Float32Array(pos.count * 4);
+  for (let i = 0; i < pos.count; i++) {
+    const phi = uv.getX(i) * Math.PI * 2;
+    const tx = Math.cos(phi), tz = -Math.sin(phi);
+    // 従接線（v が増える向き = 外向き）が cross(法線, 接線) と同じ向きなら +1
+    const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i);
+    const bx = ny * tz, bz = -ny * tx; // cross(n, t) の x・z（t の y は 0）
+    void nx; void nz;
+    const w = bx * Math.sin(phi) + bz * Math.cos(phi) >= 0 ? 1 : -1;
+    tan.set([tx, 0, tz, w], i * 4);
+  }
+  g.setAttribute('tangent', new THREE.BufferAttribute(tan, 4));
   return g;
 }
 

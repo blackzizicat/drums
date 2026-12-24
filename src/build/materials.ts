@@ -487,7 +487,7 @@ export function innerShellMaterial(wood?: ShellTextures | null) {
     // 胴の内側は塗装しない木地（シェルの木目の画像を使う。つやは無い）
     return cached('inner-glb', () => new THREE.MeshStandardMaterial({ name: 'shell_inner', color: '#b48d5c', map: wood.map, normalMap: wood.normalMap, roughness: 0.8, side: THREE.DoubleSide }));
   }
-  return cached('inner', () => new THREE.MeshStandardMaterial({ color: '#b48d5c', map: woodTex(), roughness: 0.75, side: THREE.DoubleSide }));
+  return cached('inner', () => new THREE.MeshStandardMaterial({ name: 'shell_inner', color: '#b48d5c', map: woodTex(), roughness: 0.75, side: THREE.DoubleSide }));
 }
 
 const HARDWARE: Record<HardwareFinish, { color: string; roughness: number }> = {
