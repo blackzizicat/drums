@@ -34,15 +34,20 @@ export class KitView {
   // バスドラムに載せるタムホルダー（バスドラムの id ごと）。載せるタムが変わるたびに組み直す
   private holders = new Map<string, THREE.Group>();
 
+  /** 形が変わるたびに増える（写真モードがシーンを取り込み直す目安） */
+  version = 0;
+
   constructor(public kit: Kit) {}
 
   rebuildAll() {
+    this.version++;
     for (const id of [...this.nodes.keys()]) this.removeNode(id);
     for (const item of this.kit.items) this.build(item);
     this.rebuildHolders();
   }
 
   rebuildItem(id: string) {
+    this.version++;
     const item = this.kit.items.find((i) => i.id === id);
     this.removeNode(id);
     if (item) this.build(item);
@@ -50,6 +55,7 @@ export class KitView {
   }
 
   remove(id: string) {
+    this.version++;
     this.removeNode(id);
     this.rebuildHolders();
   }

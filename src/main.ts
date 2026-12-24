@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { anyOverlap, findOverlaps } from './collide';
 import { KitView } from './kitView';
 import { THRONE, createItem, faceThrone, itemTitle, loadKit, placementLimits, presetKit, saveKit, clamp, type Kit, type KitItem } from './model';
-import { BACKDROPS, Stage, type AimAround } from './stage';
+import { BACKDROPS, Stage, probeGpu, type AimAround } from './stage';
 import { UI, type Mode } from './ui';
 import { loadRealAssets } from './assets';
 import { loadParts } from './build/parts';
@@ -11,14 +11,19 @@ const RAD = Math.PI / 180;
 const wrapDeg = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
 
 // 実写素材（HDRI・テクスチャ）と Blender で作った部品を先に読み込む。無ければコードで作った形と素材で動く。
-await Promise.all([loadRealAssets(), loadParts()]);
+await Promise.all([loadRealAssets(), loadParts(), probeGpu()]);
 const stage = new Stage(document.getElementById('stage') as HTMLCanvasElement);
+await stage.init();
 let kit: Kit = loadKit() ?? presetKit();
 const view = new KitView(kit);
 stage.scene.add(view.group);
 view.rebuildAll();
 stage.setBackdrop(kit.background);
 stage.onBeforeRender = () => view.updateDetail(stage.detailEye());
+// 写真モード（視点が止まったら写真に近い画へ仕上げる）。セッティングのカスタムはマス目の図面なので使わない
+stage.photoEnabled = true;
+stage.sceneVersion = () => view.version;
+stage.beforePhoto = () => view.showAllDetail();
 
 let selectedId: string | null = null;
 const selected = () => kit.items.find((i) => i.id === selectedId) ?? null;
@@ -144,6 +149,7 @@ function setMode(m: Mode) {
   if (m === 'setting' && was !== 'setting') stage.setFlat(true, 'top');
   if (m !== 'setting' && was === 'setting') stage.setFlat(false, 'quarter');
   stage.setGrid(m === 'setting');
+  stage.photoEnabled = m !== 'setting';
   // セッティングのモードでは、選んだパーツをそのままドラッグで動かせる（長押しは要らない）
   stage.immediateDrag = m === 'setting';
   backToOverview();
@@ -251,6 +257,7 @@ const ui = new UI({
   undo,
   redo,
 });
+stage.onPhotoState = (state, progress) => ui.photoState(state, progress);
 
 function removeSelected() {
   const item = selected();
@@ -451,3 +458,6 @@ if (import.meta.env.DEV) {
   console.info('重なり:', anyOverlap(kit));
   Object.assign(window, { __stage: stage }); // 開発時の調査用
 }
+
+// 画面の確認用（?debug を付けたときだけ）。撮影スクリプトから視点を直接動かす
+if (new URLSearchParams(location.search).has('debug')) (window as unknown as { __drum: unknown }).__drum = { stage, view, THREE };

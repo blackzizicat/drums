@@ -1,11 +1,10 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import { pass, mrt, output, normalView, packNormalToRGB, unpackRGBToNormal, diffuseColor, metalness, roughness, velocity, vec2, vec3, vec4, float, sample, screenUV, smoothstep, length, blendColor, renderOutput, texture, transmission } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
+import { ssr } from 'three/addons/tsl/display/SSRNode.js';
+import { traa } from 'three/addons/tsl/display/TRAANode.js';
+import { buildStudioEquirect } from './studioEnv';
 import { buildThrone } from './build/hardware';
 import { concreteTexture, plankTexture, rugTexture } from './build/materials';
 import { REAL, applySet } from './assets';
@@ -33,104 +32,12 @@ const FOV = 32;
 const FLAT_FOV = 12;
 const FLAT_K = Math.tan((FOV * Math.PI) / 360) / Math.tan((FLAT_FOV * Math.PI) / 360);
 
-// 後処理込みで 60fps を保つため 2 倍まで（4x MSAA があるので輪郭は十分滑らか）
+// 後処理（画面内の反射・間接光・時間方向のアンチエイリアス）込みで滑らかに動くよう、画素の密度は 2 倍まで
 const PIXEL_RATIO = Math.min(window.devicePixelRatio, 2);
-
-/** 画面の四隅をわずかに落として視線を中央へ集める */
-const VignetteShader = {
-  uniforms: { tDiffuse: { value: null }, strength: { value: 0.38 } },
-  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float strength; varying vec2 vUv;
-    void main() {
-      vec4 c = texture2D(tDiffuse, vUv);
-      float d = length((vUv - 0.5) * vec2(1.0, 0.8));
-      c.rgb *= 1.0 - strength * smoothstep(0.28, 0.72, d);
-      gl_FragColor = c;
-    }`,
-};
-
-/** 縁がなだらかに暗くなる面光源の模様（ソフトボックスの拡散布）。映り込みの輪郭が自然になる。 */
-let softboxTex: THREE.Texture | null = null;
-function softbox() {
-  if (softboxTex) return softboxTex;
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  if (g) {
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, 128, 128);
-    // 中央は均一に明るく、縁の 15% ほどで落ちる
-    for (const [axis, len] of [[0, 128], [1, 128]] as const) {
-      const grad = axis === 0 ? g.createLinearGradient(0, 0, len, 0) : g.createLinearGradient(0, 0, 0, len);
-      grad.addColorStop(0, 'rgba(255,255,255,0)');
-      grad.addColorStop(0.15, 'rgba(255,255,255,1)');
-      grad.addColorStop(0.85, 'rgba(255,255,255,1)');
-      grad.addColorStop(1, 'rgba(255,255,255,0)');
-      g.globalCompositeOperation = axis === 0 ? 'source-over' : 'destination-in';
-      g.fillStyle = grad;
-      g.fillRect(0, 0, 128, 128);
-    }
-  }
-  softboxTex = new THREE.CanvasTexture(c);
-  softboxTex.colorSpace = THREE.SRGBColorSpace;
-  return softboxTex;
-}
-
-/**
- * 映り込み用の環境。撮影スタジオのように大きなソフトボックスを並べる。
- * 実写の HDRI があれば背景に使い、その上にソフトボックスを足す（HDRI だけでは光源が小さく、
- * ラッカーやクロームに映る光が点になって物足りない）。
- * 車の撮影と同じく、縦長のストリップを左右前方と後方に置くと、円筒の胴に縦の光の帯が映る。
- */
-function studioEnvironment(renderer: THREE.WebGLRenderer, hdr: THREE.Texture | null) {
-  const env = new THREE.Scene();
-  if (hdr) {
-    env.background = hdr;
-    env.backgroundIntensity = 0.8;
-  } else {
-    env.add(new THREE.Mesh(new THREE.BoxGeometry(24, 12, 24), new THREE.MeshBasicMaterial({ color: '#30333a', side: THREE.BackSide })));
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), new THREE.MeshBasicMaterial({ color: '#7d766f' }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -1;
-    env.add(floor);
-  }
-  // azimuth: 真上から見た向き（0 = 客席側 +Z、正 = 客席から見て右 +X）。距離 9m に置き、キットの中心を向ける。
-  const box = (w: number, h: number, color: string, power: number, azimuthDeg: number, y: number) => {
-    const a = (azimuthDeg * Math.PI) / 180;
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), map: softbox(), side: THREE.DoubleSide }),
-    );
-    m.position.set(Math.sin(a) * 9, y, Math.cos(a) * 9);
-    m.lookAt(0, 0.8, 0);
-    env.add(m);
-  };
-  // 天井の大きなソフトボックス（シンバルの上面とヘッドに映る）
-  const top = new THREE.Mesh(new THREE.PlaneGeometry(7, 5), new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffffff').multiplyScalar(2.6), map: softbox(), side: THREE.DoubleSide }));
-  top.position.set(0, 7, 0.6);
-  top.rotation.x = Math.PI / 2;
-  env.add(top);
-  box(2.2, 7.5, '#fff1de', 7, 42, 2.8); // キー側の縦ストリップ（客席右前）
-  box(2.2, 7.5, '#e4eeff', 5, -38, 2.8); // 反対側（客席左前、やや青）
-  // 正面の弱い大きな面。正面向きの金具（バスドラムのクローなど）が黒く沈まないよう、
-  // 斜めのカメラ（方位 +35°・見下ろし 15°）の向きまで覆う幅にする（左右 ±48°、見上げ 30° まで）
-  box(20, 5.5, '#ffffff', 1.1, 0, 3);
-  box(1.4, 6, '#ffffff', 4.5, 140, 2.6); // 後方のリムライト（輪郭を光らせる）
-  box(1.4, 6, '#ffe6cc', 4, -145, 2.6);
-  box(5, 1.2, '#ffffff', 3, 180, 4.2); // 奥の横長ストリップ（フープの上縁に映る）
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const tex = pmrem.fromScene(env, 0.015).texture;
-  pmrem.dispose();
-  env.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (mesh.isMesh) {
-      mesh.geometry.dispose();
-      (mesh.material as THREE.Material).dispose();
-    }
-  });
-  return tex;
-}
+/** 写真モードで 1 画素あたりに追う光の数。ここまで来たらノイズ除去をかけて止める */
+const PHOTO_SAMPLES = 64;
+/** 視点が止まってから写真モードに入るまで（ms） */
+const PHOTO_DELAY = 700;
 
 interface Backdrop {
   label: string;
@@ -163,10 +70,23 @@ interface Fly {
   toFov: number;
 }
 
+/**
+ * WebGPU の上限のうち、写真モード（パストレース）が要るものを端末が許す範囲で上げる。
+ * 既定の 128MB ではキット全体の形とその探索用の木が 1 つのバッファに入らない
+ */
+let gpuLimits: Record<string, number> | undefined;
+export async function probeGpu() {
+  try {
+    const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<{ limits: Record<string, number> } | null> } }).gpu;
+    const a = gpu ? await gpu.requestAdapter() : null;
+    if (a) gpuLimits = { maxStorageBufferBindingSize: a.limits.maxStorageBufferBindingSize, maxBufferSize: a.limits.maxBufferSize };
+  } catch { /* WebGPU が無ければ WebGL2 で描く */ }
+}
+
 export class Stage {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 60);
-  readonly renderer: THREE.WebGLRenderer;
+  readonly renderer: THREE.WebGPURenderer;
   readonly controls: OrbitControls;
   /** 画面タップ（ドラッグではない）時に呼ばれる。around(dx, dy) は指の位置から dx, dy ピクセルずらしたレイ */
   onTap: (raycaster: THREE.Raycaster, around: AimAround) => void = () => {};
@@ -181,8 +101,20 @@ export class Stage {
   onDragEnd: () => void = () => {};
   /** 毎フレーム、描画の直前に呼ばれる */
   onBeforeRender: () => void = () => {};
+  /**
+   * 写真モード: 視点が止まると、光の経路を 1 本ずつ追う描画（パストレース）に切り替えて、
+   * 数秒かけて写真に近い画に仕上げる（周りのドラムの映り込み、光が回り込んだ陰影、透けるヘッド）。
+   * 触ればすぐ通常の描画へ戻る。WebGPU が使える端末だけ。
+   */
+  photoEnabled = false;
+  /** シーンの形の版（変わったら写真モードが取り込み直す） */
+  sceneVersion: () => number = () => 0;
+  /** 写真モードに入る直前（小物をすべて出すなど） */
+  beforePhoto: () => void = () => {};
+  /** 写真モードの状態が変わったとき。progress は 0〜1 */
+  onPhotoState: (state: 'off' | 'tracing' | 'done', progress?: number) => void = () => {};
 
-  private composer!: EffectComposer;
+  private pipeline!: THREE.RenderPipeline;
   private raycaster = new THREE.Raycaster();
   private fly: Fly | null = null;
   private key: THREE.DirectionalLight;
@@ -202,45 +134,35 @@ export class Stage {
   private markerMats: THREE.MeshBasicMaterial[] = [];
   /** パネルに隠れない所の真ん中へ絵をずらす量（ピクセル。目標と今の値） */
   private inset = { want: 0, now: 0 };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private photo: { pt: any; version: number; active: boolean; busy: boolean; done: boolean; samples: number } | null | undefined = null;
+  private photoLoading = false;
+  private lastMove = 0;
+  private pointerDown = false;
+  /** 後処理の重さ（0: すべて、1: 間接光なし、2: 反射もなし） */
+  private quality = 0;
+  private frameTimes: number[] = [];
+  private lastFrame = 0;
+  /** 映り込み用の環境画像（正距円筒・HDR）。通常の描画・画面内反射・写真モードで共有する */
+  envMap: THREE.DataTexture;
 
   constructor(private canvas: HTMLCanvasElement) {
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }));
+    // WebGPU で描く（使えない端末では three.js が自動で WebGL2 に切り替える）。
+    // 輪郭のギザギザは MSAA ではなく時間方向のアンチエイリアス（TRAA）で消す（画面内の反射・間接光のノイズも一緒に均す）
+    const r = (this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', requiredLimits: gpuLimits, forceWebGL: new URLSearchParams(location.search).has('webgl') }));
     r.setPixelRatio(PIXEL_RATIO);
     r.toneMapping = THREE.NeutralToneMapping; // 選んだ色が濁らない
     r.toneMappingExposure = 1.0;
     r.shadowMap.enabled = true;
-    // PCFSoftShadowMap は r186 で廃止。PCF + shadow.radius でぼかす
     r.shadowMap.type = THREE.PCFShadowMap;
 
-    this.scene.environment = studioEnvironment(r, REAL.env);
+    this.envMap = buildStudioEquirect(REAL.env);
+    this.scene.environment = this.envMap;
     this.scene.environmentRotation.y = REAL.envRotation;
     if (REAL.textures.rug) {
       applySet(this.rugMat, REAL.textures.rug, 2.7, 2.3);
       this.rugMat.bumpMap = null;
     }
-
-    // 後処理: MSAA → 接地の陰影(GTAO) → 周辺減光 → トーンマッピング
-    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    const gtao = new GTAOPass(this.scene, this.camera, 1, 1);
-    gtao.updateGtaoMaterial({ radius: 0.16, distanceExponent: 1.4, thickness: 1.2, scale: 1.1, samples: 16 });
-    // ノイズ除去を強めに（弱いと暗部に白い点が残る）
-    gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 12, radiusExponent: 1, rings: 3, samples: 16 });
-    this.composer.addPass(gtao);
-    // 金属やラッカーに映る光源のきらめきだけを、レンズのにじみとして足す（トーンマッピング前の明るさで判定）。
-    // しきい値が低いとシンバルの縁などが光って見えるので、ソフトボックスの映り込み（明るさ 5〜7）より上だけにする。
-    // 点光源（キーライト）がシンバルやクロームに作るごく小さな映り込みは、明るさが数百にもなり、そのままでは
-    // 大きな光の玉ににじんで作り物っぽく見えた（アプリの画面を撮って確認）。にじませる明るさに上限を設け、にじみも狭くする
-    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.06, 0.12, 8);
-    const hp = bloom.materialHighPassFilter;
-    hp.fragmentShader = hp.fragmentShader.replace(
-      'gl_FragColor = mix( outputColor, texel, alpha );',
-      'vec4 c = mix( outputColor, texel, alpha ); float l = max( max( c.r, c.g ), c.b ); gl_FragColor = l > 10.0 ? c * ( 10.0 / l ) : c;',
-    );
-    hp.needsUpdate = true;
-    this.composer.addPass(bloom);
-    this.composer.addPass(new ShaderPass(VignetteShader));
-    this.composer.addPass(new OutputPass());
 
     // ライト
     // 環境マップが主な補助光なので、半球光は控えめに（強いと陰影が平らになる）
@@ -331,12 +253,210 @@ export class Stage {
     c.maxDistance = 8;
     c.maxPolarAngle = Math.PI / 2 - 0.04;
     c.zoomSpeed = 0.9;
+    c.addEventListener('change', () => { this.lastMove = performance.now(); });
+    canvas.addEventListener('pointerdown', () => { this.pointerDown = true; this.lastMove = performance.now(); });
+    window.addEventListener('pointerup', () => { this.pointerDown = false; this.lastMove = performance.now(); });
+    canvas.addEventListener('wheel', () => { this.lastMove = performance.now(); }, { passive: true });
     this.jump('quarter');
 
     this.bindTap();
     window.addEventListener('resize', () => this.resize());
     this.resize();
-    r.setAnimationLoop((t) => this.frame(t));
+  }
+
+  /** 描画の準備（WebGPU の初期化と後処理の組み立て）。描画の前に一度だけ待つ */
+  async init() {
+    await this.renderer.init();
+    this.buildPipeline();
+    this.resize();
+    // 確認用: ?noloop なら描画のループを回さない（撮影スクリプトが snapshot で描く）
+    if (!new URLSearchParams(location.search).has('noloop')) this.renderer.setAnimationLoop((t) => this.frame(t));
+  }
+
+
+  /**
+   * 後処理の組み立て。
+   * 1. シーンを描き、同時に法線・素材の色・金属度/粗さ・動きの量を別の画像に書く（MRT）
+   * 2. 画面内の間接光と陰（SSGI）: 赤い胴の色がクロームや床にうっすら移り、物どうしの接するところが暗くなる
+   * 3. 画面内の反射（SSR）: クロームのラグやスタンドに、となりのドラムやシンバルが映る（環境画像だけでは周りが映らない）
+   * 4. 時間方向のアンチエイリアス（TRAA）: 輪郭と 2・3 のノイズを数フレームで均す
+   * 5. 周辺減光（にじみ＝ブルームは実写の製品写真にはほとんど無いのでやめた）
+   */
+  private buildPipeline() {
+    const scenePass = pass(this.scene, this.camera);
+    // WebGPU の既定の上限（1 画素あたり 32 バイト）に収めるため、金属度は色の、粗さは法線の 4 つ目に入れる
+    scenePass.setMRT(mrt({
+      output,
+      diffuseColor: vec4(diffuseColor.rgb.mul(float(1).sub(transmission)), metalness), // 透けるヘッドは拡散反射しない
+      normal: vec4(packNormalToRGB(normalView), roughness),
+      velocity,
+    }));
+    for (const n of ['diffuseColor', 'normal'] as const) scenePass.getTexture(n).type = THREE.UnsignedByteType;
+    const color = scenePass.getTextureNode('output');
+    const diffuse = scenePass.getTextureNode('diffuseColor');
+    const depth = scenePass.getTextureNode('depth');
+    const normalTex = scenePass.getTextureNode('normal');
+    const vel = scenePass.getTextureNode('velocity');
+    const normal = sample((uv) => unpackRGBToNormal(normalTex.sample(uv).rgb));
+
+    // 間接光と陰。半径はメートルではなく画面上の大きさ（useScreenSpaceSampling）
+    // 重い端末では quality を下げて組み直す（1: 間接光なし、2: 反射もなし）
+    const q = this.quality;
+    let lit: THREE.Node<'vec4'> = color;
+    let gi: ReturnType<typeof ssgi> | null = null;
+    if (q < 1) {
+      gi = ssgi(color, depth, normal, this.camera);
+      gi.sliceCount.value = 2;
+      gi.stepCount.value = 8;
+      gi.radius.value = 6;
+      gi.giIntensity.value = 3;
+      gi.aoIntensity.value = 1;
+      gi.thickness.value = 0.5;
+      // 間接光は拡散反射の色にだけ掛ける（金属は拡散反射しない）
+      lit = vec4(color.rgb.mul(gi.a).add(diffuse.rgb.mul(float(1).sub(diffuse.a)).mul(gi.rgb)), color.a);
+    }
+
+    // 金属の面だけに画面内の反射を足す（塗装やヘッドは環境画像の映り込みのまま）
+    let withRefl: THREE.Node<'vec4'> = lit;
+    let refl: ReturnType<typeof ssr> | null = null;
+    if (q < 2) {
+      refl = ssr(color, depth, normal, { metalnessNode: diffuse.a, roughnessNode: normalTex.a, camera: this.camera });
+      refl.maxDistance.value = 1.2;
+      refl.thickness.value = 0.02;
+      refl.quality.value = 0.6;
+      withRefl = blendColor(lit, refl);
+    }
+
+    const aa = traa(withRefl, depth, vel, this.camera);
+    // TRAA は毎フレーム視点を少しずらす（setViewOffset）ので、パネルを避けて絵をずらす量（inset）をその上に足し、
+    // 描き終わったら inset だけに戻す（タップの当たり判定も inset のある投影で行うため）
+    const jit = aa as unknown as { setViewOffset(w: number, h: number): void; clearViewOffset(): void };
+    const aaSet = jit.setViewOffset.bind(aa);
+    jit.setViewOffset = (width: number, height: number) => {
+      aaSet(width, height);
+      const v = this.camera.view;
+      if (v && Math.abs(this.inset.now) >= 0.5) {
+        v.offsetX += this.inset.now * (width / window.innerWidth);
+        this.camera.updateProjectionMatrix();
+      }
+    };
+    const aaClear = jit.clearViewOffset.bind(aa);
+    jit.clearViewOffset = () => {
+      aaClear();
+      this.applyInset();
+    };
+    const d = length(screenUV.sub(0.5).mul(vec2(1, 0.8)));
+    const vignette = float(1).sub(smoothstep(0.28, 0.72, d).mul(0.38));
+    this.pipeline?.dispose();
+    const pipeline = new THREE.RenderPipeline(this.renderer);
+    const final = vec4(aa.rgb.mul(vignette), 1);
+    pipeline.outputNode = final;
+    this.pipeline = pipeline;
+    // 確認用: ?pp=raw|lit|refl|gi|aa で途中の画像を出す
+    const pp = new URLSearchParams(location.search).get('pp');
+    const debug: Record<string, unknown> = { raw: color, lit, refl: withRefl, aa };
+    if (gi) Object.assign(debug, { gi: vec4(gi.rgb, 1), ao: vec4(vec3(gi.a), 1) });
+    if (refl) debug.ssr = vec4(refl.rgb, 1);
+    if (pp && debug[pp]) pipeline.outputNode = debug[pp] as typeof final;
+  }
+
+  /**
+   * 確認用: 画面ではなく画像に n フレーム描いて PNG の data URL を返す
+   * （ヘッドレスのブラウザでは WebGPU の画面への表示ができないため）
+   */
+  async snapshot(n = 12) {
+    const w = this.canvas.width, h = this.canvas.height;
+    const rt = new THREE.RenderTarget(w, h, { type: THREE.UnsignedByteType });
+    // 後処理の最後でトーンマッピングと sRGB 化は済んでいるので、そのままの値で受ける
+    rt.texture.colorSpace = THREE.NoColorSpace;
+    this.renderer.setRenderTarget(rt);
+    for (let i = 0; i < n; i++) {
+      this.controls.update();
+      this.onBeforeRender();
+      this.pipeline.render();
+    }
+    const px = (await this.renderer.readRenderTargetPixelsAsync(rt, 0, 0, w, h)) as Uint8Array;
+    this.renderer.setRenderTarget(null);
+    rt.dispose();
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d')!;
+    const img = g.createImageData(w, h);
+    // WebGPU は上の行から、WebGL は下の行から並ぶ
+    const flip = !(this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend;
+    for (let y = 0; y < h; y++) {
+      const src = (flip ? h - 1 - y : y) * w * 4;
+      img.data.set(px.subarray(src, src + w * 4), y * w * 4);
+    }
+    g.putImageData(img, 0, 0);
+    return c.toDataURL('image/png');
+  }
+
+  /**
+   * 試作: パストレースで静止画を作る（写真モード）。samples は 1 画素あたりの光線の数の目安。
+   * 線形の値を受けてから、通常の描画と同じトーンマッピングと sRGB 化をして PNG にする
+   */
+  async pathTraceSnapshot(samples = 64, onProgress?: (s: number) => void) {
+    const [{ WebGPUPathTracer, OIDNDenoiser }, { initUNetFromURL }] = await Promise.all([import('three-gpu-pathtracer/webgpu'), import('oidn-webgpu')]);
+    const w = this.canvas.width, h = this.canvas.height;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const pt: any = new WebGPUPathTracer(this.renderer);
+    pt.renderToCanvas = false;
+    pt.synchronizeRenderSize = false;
+    pt.setSize(w, h);
+    pt.dynamicLowRes = false;
+    pt.renderDelay = 0;
+    pt.maxBounces = 8;
+    pt.maxSamples = samples;
+    // 少ない光線の数でもざらつきを消す（Intel Open Image Denoise の学習済みの重み、public/oidn）
+    const base = `${import.meta.env.BASE_URL}oidn/`;
+    pt.setDenoiser(new OIDNDenoiser({ initUNetFromURL, auxWeightsUrl: `${base}rt_hdr_alb_nrm_small.tza`, colorWeightsUrl: `${base}rt_hdr_small.tza` }));
+    this.controls.update();
+    this.camera.updateMatrixWorld();
+    this.onBeforeRender();
+    await pt.setScene(this.scene, this.camera);
+    let done = false;
+    pt.addEventListener('complete', () => { done = true; });
+    let n = 0;
+    while (!done) {
+      pt.renderSample();
+      await new Promise((r) => setTimeout(r, 0));
+      if (++n % 20 === 0) {
+        const c = await pt.getSampleCountsAsync();
+        onProgress?.(c.avg);
+      }
+    }
+    const lin = new THREE.RenderTarget(w, h, { type: THREE.HalfFloatType });
+    pt.renderTo(lin, { output: 'beauty' });
+    const out = new THREE.RenderTarget(w, h, { type: THREE.UnsignedByteType });
+    out.texture.colorSpace = THREE.NoColorSpace;
+    const mat = new THREE.NodeMaterial();
+    mat.fragmentNode = renderOutput(texture(lin.texture), this.renderer.toneMapping, THREE.SRGBColorSpace);
+    const quad = new THREE.QuadMesh(mat);
+    this.renderer.setRenderTarget(out);
+    quad.render(this.renderer);
+    const px = (await this.renderer.readRenderTargetPixelsAsync(out, 0, 0, w, h)) as Uint8Array;
+    this.renderer.setRenderTarget(null);
+    pt.dispose();
+    lin.dispose();
+    out.dispose();
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d')!;
+    const img = g.createImageData(w, h);
+    img.data.set(px.subarray(0, w * h * 4));
+    g.putImageData(img, 0, 0);
+    return c.toDataURL('image/png');
+  }
+
+  /** 確認用: n フレーム描く（TRAA を収束させる） */
+  renderFrames(n = 1) {
+    for (let i = 0; i < n; i++) {
+      this.onBeforeRender();
+      this.pipeline.render();
+    }
   }
 
   setBackdrop(id: string) {
@@ -491,7 +611,8 @@ export class Stage {
 
   /** いまの画面を JPEG の data URL で返す */
   capture() {
-    this.composer.render();
+    if (this.photo?.active) this.photo.pt.renderSample(); // 写真モードの画（仕上がっていればノイズ除去後）
+    else this.pipeline.render();
     return this.canvas.toDataURL('image/jpeg', 0.92);
   }
 
@@ -541,8 +662,119 @@ export class Stage {
       this.applyInset();
     }
     if (this.marker.visible) this.markerMats[1].opacity = 0.6 + 0.3 * Math.sin(now / 260);
+    const idle = !this.fly && !this.pointerDown && now - this.lastMove > PHOTO_DELAY;
+    if (this.photoEnabled && idle && this.photo !== undefined) {
+      try {
+        if (this.photoStep()) return;
+      } catch (e) {
+        // 写真モードで問題が出たら、以後は通常の描画だけにする
+        console.warn('写真モードを止めます', e);
+        this.photo = undefined;
+        this.onPhotoState('off');
+      }
+    }
+    if (this.photo?.active) {
+      this.photo.active = false;
+      this.onPhotoState('off');
+    }
     this.onBeforeRender();
-    this.composer.render();
+    this.pipeline.render();
+    this.watchSpeed(now);
+  }
+
+  /**
+   * 描画が重い端末では後処理を軽くする。通常の描画の 90 フレームの間隔の中央値が 28ms（約 36fps）を超えたら、
+   * 間接光 → 反射の順に外して組み直す
+   */
+  private watchSpeed(now: number) {
+    const dt = now - this.lastFrame;
+    this.lastFrame = now;
+    if (dt <= 0 || dt > 200 || this.quality >= 2) return; // タブの切り替えなどの空白は数えない
+    this.frameTimes.push(dt);
+    if (this.frameTimes.length < 90) return;
+    const sorted = [...this.frameTimes].sort((a, b) => a - b);
+    this.frameTimes = [];
+    if (sorted[45] > 28) {
+      this.quality++;
+      this.buildPipeline();
+    }
+  }
+
+  private get webgpu() {
+    return !!(this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend;
+  }
+
+  /** 写真モードを 1 フレーム進める。パストレースの画を出したら true（出せないうちは通常の描画） */
+  private photoStep() {
+    if (!this.webgpu || this.marker.visible) return false; // 選んだパーツの目印が出ている間は通常の描画
+    const ph = this.photo;
+    if (!ph) {
+      if (!this.photoLoading) {
+        this.photoLoading = true;
+        void this.createPathTracer();
+      }
+      return false;
+    }
+    if (ph.busy) return false;
+    if (!ph.active) {
+      this.beforePhoto();
+      const v = this.sceneVersion();
+      if (v !== ph.version) {
+        // 形が変わったので取り込み直す（形の探索用の木は別スレッドで作る）。その間は通常の描画
+        ph.busy = true;
+        this.camera.updateMatrixWorld();
+        void ph.pt.setScene(this.scene, this.camera).then(() => {
+          ph.version = v;
+          ph.busy = false;
+        }, (e: unknown) => {
+          console.warn('写真モードを止めます', e);
+          this.photo = undefined;
+        });
+        return false;
+      }
+      ph.pt.updateTransforms();
+      ph.pt.updateCamera();
+      ph.active = true;
+      ph.done = false;
+      ph.samples = 0;
+      this.onPhotoState('tracing', 0);
+    }
+    ph.pt.renderSample();
+    if (!ph.done && ++ph.samples % 30 === 0) {
+      void ph.pt.getSampleCountsAsync().then((c: { avg: number }) => {
+        if (ph.active && !ph.done) this.onPhotoState('tracing', Math.min(1, c.avg / PHOTO_SAMPLES));
+      });
+    }
+    return true;
+  }
+
+  private async createPathTracer() {
+    try {
+      const [{ WebGPUPathTracer, OIDNDenoiser }, { initUNetFromURL }, { GenerateMeshBVHWorker }] = await Promise.all([
+        import('three-gpu-pathtracer/webgpu'),
+        import('oidn-webgpu'),
+        import('three-mesh-bvh/worker'),
+      ]);
+      const pt = new WebGPUPathTracer(this.renderer);
+      pt.maxBounces = 8;
+      pt.maxSamples = PHOTO_SAMPLES;
+      pt.minSamples = 2;
+      pt.renderDelay = 120;
+      pt.fadeDuration = 400;
+      pt.setBVHWorker(GenerateMeshBVHWorker);
+      // 少ない光の数でもざらつきを消す（Intel Open Image Denoise の学習済みの重み、public/oidn）
+      const base = `${import.meta.env.BASE_URL}oidn/`;
+      pt.setDenoiser(new OIDNDenoiser({ initUNetFromURL, auxWeightsUrl: `${base}rt_hdr_alb_nrm_small.tza`, colorWeightsUrl: `${base}rt_hdr_small.tza` }));
+      const ph = { pt, version: -1, active: false, busy: false, done: false, samples: 0 };
+      pt.addEventListener('complete', () => {
+        ph.done = true;
+        if (ph.active) this.onPhotoState('done', 1);
+      });
+      this.photo = ph;
+    } catch (e) {
+      console.warn('写真モードを使えません', e);
+      this.photo = undefined;
+    }
   }
 
   /** 2 本指などで視点を平行に動かしすぎて、キットが画面から消えないようにする */
@@ -568,8 +800,6 @@ export class Stage {
   private resize() {
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setSize(w, h, false);
-    this.composer.setPixelRatio(PIXEL_RATIO);
-    this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     this.applyInset();
   }

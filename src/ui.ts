@@ -110,6 +110,23 @@ export class UI {
     return true;
   }
 
+  private photoEl = h('div', { class: 'photo-state' });
+  private photoTimer = 0;
+
+  /** 写真モードの進み具合（画面の下の小さな表示） */
+  photoState(state: 'off' | 'tracing' | 'done', progress = 0) {
+    const el = this.photoEl;
+    if (!el.isConnected) this.root.append(el);
+    clearTimeout(this.photoTimer);
+    if (state === 'off') {
+      el.classList.remove('show');
+      return;
+    }
+    el.textContent = state === 'done' ? '写真の画質' : `写真の画質に仕上げ中 ${Math.round(progress * 100)}%`;
+    el.classList.add('show');
+    if (state === 'done') this.photoTimer = window.setTimeout(() => el.classList.remove('show'), 1800);
+  }
+
   toast(msg: string) {
     this.toastEl.textContent = msg;
     this.toastEl.classList.add('show');
