@@ -131,11 +131,13 @@ function backToOverview() {
   stage.unfocus();
 }
 
-// 細いスタンドやシンバルの縁も指で選べるよう、押した所に当たらなければ周り（半径 10・20 ピクセル）も調べる
-const AROUND: [number, number][] = [[0, 0]];
-for (const r of [10, 20]) for (let k = 0; k < 8; k++) AROUND.push([Math.cos((k * Math.PI) / 4) * r, Math.sin((k * Math.PI) / 4) * r]);
+// 細いスタンドやシンバルの縁も選べるよう、押した所に当たらなければ周り（半径 10・20 ピクセル）も調べる
+// 指はマウスより太いので、指のときはさらに外側（30 ピクセル）まで調べる
+const ring = (r: number) => Array.from({ length: 8 }, (_, k) => [Math.cos((k * Math.PI) / 4) * r, Math.sin((k * Math.PI) / 4) * r] as [number, number]);
+const AROUND: [number, number][] = [[0, 0], ...ring(10), ...ring(20)];
+const AROUND_TOUCH: [number, number][] = [...AROUND, ...ring(30)];
 function pickAround(around: AimAround) {
-  for (const [dx, dy] of AROUND) {
+  for (const [dx, dy] of around.touch ? AROUND_TOUCH : AROUND) {
     const hit = view.pickHit(around(dx, dy));
     if (hit) return hit;
   }
@@ -341,13 +343,17 @@ stage.dragStart = (_raycaster, around) => {
   // 選んでいないパーツも、押せばそのまま選んで動かせる（タップしてからドラッグ、の 2 段階にしない）
   const hit = pickAround(around);
   if (!hit) return null;
-  if (hit.id !== selectedId) select(hit.id);
-  const item = selected();
-  if (!item) return null;
-  dragFrom = { x: item.x, z: item.z, yaw: item.yaw, height: item.height, r: Math.hypot(item.x - THRONE.x, item.z - THRONE.z), th: angleOf(item.x, item.z) };
-  dragFree = findOverlaps(kit, item.id).length === 0;
-  if (move.circle) stage.showRing(THRONE, dragFrom.r);
-  return hit.point;
+  return {
+    point: hit.point,
+    arm: () => {
+      if (hit.id !== selectedId) select(hit.id);
+      const item = selected();
+      if (!item) return;
+      dragFrom = { x: item.x, z: item.z, yaw: item.yaw, height: item.height, r: Math.hypot(item.x - THRONE.x, item.z - THRONE.z), th: angleOf(item.x, item.z) };
+      dragFree = findOverlaps(kit, item.id).length === 0;
+      if (move.circle) stage.showRing(THRONE, dragFrom.r);
+    },
+  };
 };
 
 stage.onDragMove = (dx, dz, dy) => {

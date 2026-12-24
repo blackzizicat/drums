@@ -147,7 +147,7 @@ export class UI {
       h('button', { class: 'pill', onclick: () => this.act.shot() }, '撮影'),
       h('button', { class: 'pill', onclick: () => this.act.share() }, 'シェア'),
     );
-    this.hint('ドラッグで視点を回転・ピンチでズーム');
+    this.hint('1 本指で回転・2 本指で移動・ピンチでズーム');
     this.showHistory(false);
     this.layoutChanged();
   }
@@ -282,7 +282,6 @@ export class UI {
       this.right.className = 'col right panel compact';
       this.right.replaceChildren(
         h('div', { class: 'panel-title' }, itemTitle(item)),
-        h('div', { class: 'sec-note' }, 'サイズや色は「ドラムのカスタム」で変えます'),
         h('div', { class: 'sec-title' }, '視点'),
         h('div', { class: 'seg wrap' }, ...SETTING_CAMERAS.map(([p, label]) => h('button', { class: 'pill', onclick: () => this.act.camera(p) }, label))),
         ...this.moveControls(),

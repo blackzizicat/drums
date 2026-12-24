@@ -10,7 +10,13 @@ import { concreteTexture, plankTexture, rugTexture } from './build/materials';
 import { REAL, applySet } from './assets';
 
 /** 指の位置から dx, dy ピクセルずらした所へのレイ（細いパーツを指で押しやすくするため、周りも調べる） */
-export type AimAround = (dx: number, dy: number) => THREE.Raycaster;
+export type AimAround = ((dx: number, dy: number) => THREE.Raycaster) & { touch: boolean };
+
+/** 掴めるパーツの、掴んだ点と、実際に掴むときに呼ぶ関数（選ぶ・動かし始めの位置を覚える） */
+export interface Grab {
+  point: THREE.Vector3;
+  arm: () => void;
+}
 
 export type CameraPreset = 'quarter' | 'front' | 'player' | 'top' | 'elevFront' | 'elevBack' | 'elevLeft' | 'elevRight';
 
@@ -97,7 +103,7 @@ export class Stage {
   /** 画面タップ（ドラッグではない）時に呼ばれる。around(dx, dy) は指の位置から dx, dy ピクセルずらしたレイ */
   onTap: (raycaster: THREE.Raycaster, around: AimAround) => void = () => {};
   /** 指を置いた位置がドラッグできるパーツなら、その掴んだ点を返す */
-  dragStart: (raycaster: THREE.Raycaster, around: AimAround) => THREE.Vector3 | null = () => null;
+  dragStart: (raycaster: THREE.Raycaster, around: AimAround) => Grab | null = () => null;
   /** true: 選んだパーツを押した瞬間に掴む（セッティングのモード）。false: 長押ししてから掴む */
   immediateDrag = false;
   /** パーツを掴んだ（true）・離した（false）とき */
@@ -824,20 +830,25 @@ export class Stage {
     const around = (e: PointerEvent): AimAround => {
       const rect = el.getBoundingClientRect();
       const x = e.clientX - rect.left, y = e.clientY - rect.top;
-      return (dx, dy) => {
+      const f = (dx: number, dy: number) => {
         const r = new THREE.Raycaster();
         r.setFromCamera(new THREE.Vector2(((x + dx) / rect.width) * 2 - 1, -((y + dy) / rect.height) * 2 + 1), this.camera);
         return r;
       };
+      return Object.assign(f, { touch: e.pointerType === 'touch' });
     };
 
     // パーツのドラッグ移動。掴めるのは dragStart が点を返したとき（セッティングのモードで選んだパーツ）だけ。
     // immediateDrag なら押した瞬間に掴む。そうでなければ長押し（約 0.35 秒、ほぼ動かさない）か Shift / Alt で掴み、
     // それまではふつうに視点を回す（かつやさんの指摘: 視点を回そうとしたらバスドラムが動いた）
     let drag: { id: number; plane: THREE.Plane; origin: THREE.Vector3; orbit: boolean; side: boolean } | null = null;
-    let pending: { id: number; x: number; y: number; timer: number; grab: THREE.Vector3 } | null = null;
-    const HOLD_MS = 350, HOLD_SLOP = 6;
-    const begin = (id: number, grab: THREE.Vector3, orbit: boolean) => {
+    // quick = 指でセッティングのパーツを押したとき。少し待つか指が動き出したら掴む。その前に 2 本目の指が来たら、
+    // ピンチ・2 本指の操作として視点に任せる（1 本目がパーツの上でもズームできるように）
+    let pending: { id: number; x: number; y: number; timer: number; grab: Grab; quick: boolean; pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
+    const HOLD_MS = 350, HOLD_SLOP = 6, QUICK_MS = 90;
+    const begin = (id: number, g: Grab, orbit: boolean) => {
+      g.arm();
+      const grab = g.point;
       // 掴んだ高さの水平面上を滑らせる。真横に近い視点では、画面に平行な縦の面の上で動かす（縦の動きは高さ）。
       // 視点の操作はドラッグの間だけ止める
       const look = this.camera.getWorldDirection(new THREE.Vector3());
@@ -854,10 +865,33 @@ export class Stage {
       if (pending) clearTimeout(pending.timer);
       pending = null;
     };
+    /** 指で掴むのが決まったとき: 待っている間に視点の操作が少し回した分を戻してから掴む */
+    const grabQuick = () => {
+      const p = pending;
+      if (!p) return;
+      clearTimeout(p.timer);
+      pending = null;
+      if (touches !== 1) return;
+      this.camera.position.copy(p.pos);
+      this.controls.target.copy(p.target);
+      const c = this.controls as unknown as { _sphericalDelta: THREE.Spherical; _panOffset: THREE.Vector3; _scale: number };
+      c._sphericalDelta?.set(0, 0, 0);
+      c._panOffset?.set(0, 0, 0);
+      c._scale = 1;
+      begin(p.id, p.grab, true);
+    };
     el.addEventListener('pointerdown', (e) => {
+      // 2 本目の指が来たら、掴むのをやめて視点の操作（ピンチ・2 本指）にする
+      if (pending && e.pointerId !== pending.id) cancelPending();
       if (drag || pending || touches > 0 || this.fly) return;
       const grab = this.dragStart(aim(e), around(e));
       if (!grab) return;
+      if (this.immediateDrag && e.pointerType === 'touch') {
+        const id = e.pointerId;
+        pending = { id, x: e.clientX, y: e.clientY, grab, quick: true, pos: this.camera.position.clone(), target: this.controls.target.clone(),
+          timer: window.setTimeout(() => { if (pending?.id === id) grabQuick(); }, QUICK_MS) };
+        return; // 視点の操作にも指を知らせておく（2 本目が来たらそのままピンチになる）
+      }
       if (this.immediateDrag || e.shiftKey || e.altKey) {
         e.stopImmediatePropagation();
         begin(e.pointerId, grab, false);
@@ -865,7 +899,7 @@ export class Stage {
       }
       // 視点の回転はそのまま始める。指を動かさずに待てば、パーツを掴む
       const id = e.pointerId;
-      pending = { id, x: e.clientX, y: e.clientY, grab, timer: window.setTimeout(() => {
+      pending = { id, x: e.clientX, y: e.clientY, grab, quick: false, pos: this.camera.position.clone(), target: this.controls.target.clone(), timer: window.setTimeout(() => {
         if (!pending || pending.id !== id) return;
         const g = pending.grab;
         pending = null;
@@ -873,7 +907,10 @@ export class Stage {
       }, HOLD_MS) };
     }, { capture: true });
     el.addEventListener('pointermove', (e) => {
-      if (pending && e.pointerId === pending.id && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > HOLD_SLOP) cancelPending();
+      if (pending && e.pointerId === pending.id && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > HOLD_SLOP) {
+        if (pending.quick) grabQuick(); // 指が動き出したら、待たずに掴む
+        else cancelPending();
+      }
       if (!drag || e.pointerId !== drag.id) return;
       e.stopImmediatePropagation();
       const ray = aim(e).ray;

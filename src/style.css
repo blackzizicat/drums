@@ -129,3 +129,18 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .histbar.show { display: flex; }
 .histbar .pill { min-height: 36px; font-size: 12px; padding: 0 12px; }
 .histbar .pill:disabled { opacity: 0.35; cursor: default; }
+
+/* iPhone など指で触る画面: ボタン類を指で押しやすい大きさ（44pt 前後）に。ダブルタップでの拡大もさせない */
+button, .sw, input { touch-action: manipulation; }
+.col.panel.compact { max-height: calc(100% - 10px - var(--sb)); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+@media (pointer: coarse) {
+  .pill { min-height: 44px; }
+  .pill.small, .seg .pill, .histbar .pill { min-height: 40px; }
+  .chip { min-height: 40px; padding: 0 12px; }
+  .stepper button { height: 44px; }
+  .slider input { height: 34px; }
+  .slider input::-webkit-slider-thumb { width: 28px; height: 28px; margin-top: -12px; }
+  .tile { min-height: 50px; }
+}
+/* 低い画面（iPhone の横向き）でも、配置のスライダーが下で切れずにスクロールできる */
+.col.left.panel { overflow-y: auto; -webkit-overflow-scrolling: touch; }
