@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { anyOverlap, findOverlaps } from './collide';
 import { KitView } from './kitView';
 import { THRONE, createItem, faceThrone, itemTitle, loadKit, placementLimits, presetKit, saveKit, clamp, type Kit, type KitItem } from './model';
-import { BACKDROPS, Stage } from './stage';
+import { BACKDROPS, Stage, type AimAround } from './stage';
 import { UI, type Mode } from './ui';
 import { loadRealAssets } from './assets';
 import { loadParts } from './build/parts';
@@ -35,6 +35,77 @@ const move: { circle: boolean; snap: boolean } = (() => {
   return { circle: true, snap: false };
 })();
 
+// ── 元に戻す・やり直す ──
+// 変更を確定するたびに、変更前のキットを JSON で積む。スライダーを動かし続けている間などは 1 回にまとめる
+const undoStack: string[] = [];
+const redoStack: string[] = [];
+let base = JSON.stringify(kit);
+let lastGroup: string | null = null;
+let lastAt = 0;
+
+/** キットを保存し、変わっていれば元に戻せるよう記録する。group が同じ変更が続けて来たら 1 回にまとめる */
+function persist(group: string | null = null) {
+  saveKit(kit);
+  const now = JSON.stringify(kit);
+  if (now === base) return;
+  const t = performance.now();
+  const merge = group !== null && group === lastGroup && t - lastAt < 1500 && undoStack.length > 0;
+  if (!merge) {
+    undoStack.push(base);
+    if (undoStack.length > 100) undoStack.shift();
+  }
+  lastGroup = group;
+  lastAt = t;
+  redoStack.length = 0;
+  base = now;
+  ui.setHistory(undoStack.length > 0, redoStack.length > 0);
+}
+
+function restore(json: string) {
+  const background = kit.background; // 背景は元に戻す対象にしない
+  kit = JSON.parse(json) as Kit;
+  kit.background = background;
+  view.kit = kit;
+  view.rebuildAll();
+  base = JSON.stringify(kit);
+  lastGroup = null;
+  saveKit(kit);
+  ui.setHistory(undoStack.length > 0, redoStack.length > 0);
+  const item = selected();
+  if (item && mode !== 'view') ui.showEdit(item, kit, mode);
+  else if (selectedId) backToOverview();
+  else refreshHome();
+  updateMarker();
+}
+
+function undo() {
+  const prev = undoStack.pop();
+  if (!prev) return;
+  redoStack.push(base);
+  restore(prev);
+  ui.toast('元に戻しました');
+}
+
+function redo() {
+  const next = redoStack.pop();
+  if (!next) return;
+  undoStack.push(base);
+  restore(next);
+  ui.toast('やり直しました');
+}
+
+/** 選んでいるパーツの足もとの目印を、いまの位置へ（セッティングのカスタムのとき） */
+function updateMarker() {
+  // ドラムのカスタムは選んだパーツへ寄るので要らない。セッティングのカスタムだけ出す
+  stage.setMarker(selectedId && mode === 'setting' ? view.footprint(selectedId) : null);
+}
+
+/** いまのモードの最初の画面を描き直す（パーツ一覧の名前などを最新に） */
+function refreshHome() {
+  if (mode === 'view') ui.showOverview();
+  else ui.showModeHome(mode, kit);
+}
+
 function select(id: string) {
   if (mode === 'view') return;
   const item = kit.items.find((i) => i.id === id);
@@ -42,6 +113,7 @@ function select(id: string) {
   if (!item || !sphere) return;
   selectedId = id;
   ui.showEdit(item, kit, mode);
+  updateMarker();
   // セッティングのカスタムは真上・真横の視点のまま動かす（寄らない）
   if (mode === 'drum') stage.focus(sphere, (from) => view.occlusion(id, from, sphere));
 }
@@ -49,9 +121,20 @@ function select(id: string) {
 /** パーツの編集を終えて、いまのモードの最初の画面へ */
 function backToOverview() {
   selectedId = null;
-  if (mode === 'view') ui.showOverview();
-  else ui.showModeHome(mode);
+  refreshHome();
+  updateMarker();
   stage.unfocus();
+}
+
+// 細いスタンドやシンバルの縁も指で選べるよう、押した所に当たらなければ周り（半径 10・20 ピクセル）も調べる
+const AROUND: [number, number][] = [[0, 0]];
+for (const r of [10, 20]) for (let k = 0; k < 8; k++) AROUND.push([Math.cos((k * Math.PI) / 4) * r, Math.sin((k * Math.PI) / 4) * r]);
+function pickAround(around: AimAround) {
+  for (const [dx, dy] of AROUND) {
+    const hit = view.pickHit(around(dx, dy));
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function setMode(m: Mode) {
@@ -108,13 +191,14 @@ const ui = new UI({
     try { localStorage.setItem(MOVE_KEY, JSON.stringify(move)); } catch { /* 保存できなくても動かせる */ }
     const item = selected();
     if (item && mode === 'setting') ui.showEdit(item, kit, mode);
-    else if (mode === 'setting') ui.showModeHome(mode);
+    else if (mode === 'setting') ui.showModeHome(mode, kit);
   },
   nextBackdrop: () => {
     const ids = Object.keys(BACKDROPS);
     kit.background = ids[(ids.indexOf(kit.background) + 1) % ids.length];
     stage.setBackdrop(kit.background);
     saveKit(kit);
+    base = JSON.stringify(kit); // 背景は元に戻す対象にしない
     return BACKDROPS[kit.background].label;
   },
   add: (kind) => {
@@ -129,7 +213,7 @@ const ui = new UI({
       if (item.kind !== 'kick') item.yaw = faceThrone(item.x, item.z);
     }
     view.rebuildItem(item.id);
-    saveKit(kit);
+    persist();
     select(item.id);
   },
   shot: () => {
@@ -142,25 +226,48 @@ const ui = new UI({
     void shareImage(stage.capture());
   },
   reset: () => {
-    if (!confirm('プリセットのキットに戻しますか？（現在の編集内容は消えます）')) return;
+    // 確認の画面は出さず、すぐ戻す。「元に戻す」で取り消せる
+    const background = kit.background;
     kit = presetKit();
+    kit.background = background;
     view.kit = kit;
     view.rebuildAll();
-    stage.setBackdrop(kit.background);
-    saveKit(kit);
+    persist();
+    selectedId = null;
+    refreshHome();
+    updateMarker();
+    ui.toast('プリセットに戻しました（元に戻すで取り消せます）');
   },
   done: backToOverview,
-  remove: () => {
-    const item = selected();
-    if (!item) return;
-    kit.items = kit.items.filter((i) => i.id !== item.id);
-    view.remove(item.id);
-    if (item.kind === 'kick') view.rebuildAll(); // 載っていたタムのスタンドを組み直す
-    saveKit(kit);
-    ui.toast(`${itemTitle(item)} を削除しました`);
-    backToOverview();
+  remove: () => removeSelected(),
+  edit: (fn, moved, group) => editSelected(fn, moved, group),
+  editKit: (fn, group) => {
+    fn(kit);
+    view.rebuildAll();
+    updateMarker();
+    persist(group ?? null);
   },
-  edit: (fn, moved) => {
+  pick: (id) => select(id),
+  undo,
+  redo,
+});
+
+function removeSelected() {
+  const item = selected();
+  if (!item) return;
+  kit.items = kit.items.filter((i) => i.id !== item.id);
+  view.remove(item.id);
+  if (item.kind === 'kick') view.rebuildAll(); // 載っていたタムのスタンドを組み直す
+  persist();
+  ui.toast(`${itemTitle(item)} を削除しました（元に戻すで取り消せます）`);
+  backToOverview();
+}
+
+// パネルに隠れない所の真ん中にキットが来るよう、絵を横へずらす
+ui.onLayout = (left, right) => stage.setInset(left, right);
+
+/** 選んでいるパーツを書き換える。他のパーツに当たる変更は受け付けない */
+function editSelected(fn: (item: KitItem) => void, moved?: boolean, group?: string) {
     const item = selected();
     if (!item) return;
     const before = view.focusSphere(item.id)?.center;
@@ -181,14 +288,9 @@ const ui = new UI({
     else view.rebuildItem(item.id);
     const after = view.focusSphere(item.id)?.center;
     if (moved && before && after && mode !== 'setting') stage.shift(new THREE.Vector3().subVectors(after, before));
-    saveKit(kit);
-  },
-  editKit: (fn) => {
-    fn(kit);
-    view.rebuildAll();
-    saveKit(kit);
-  },
-});
+    updateMarker();
+    persist(group ? `${item.id}:${group}` : null);
+}
 
 // ── 選択中パーツのドラッグ移動 ──
 type Pose = { x: number; z: number; yaw: number; height: number };
@@ -224,13 +326,17 @@ function applyDrag() {
   if (item.kind === 'kick') view.rebuildAll();
   else view.rebuildItem(item.id);
   ui.syncPlacement(item);
+  updateMarker();
 }
 
-stage.dragStart = (raycaster) => {
+stage.dragStart = (_raycaster, around) => {
   if (mode !== 'setting') return null; // 位置を変えるのはセッティングのモードだけ
+  // 選んでいないパーツも、押せばそのまま選んで動かせる（タップしてからドラッグ、の 2 段階にしない）
+  const hit = pickAround(around);
+  if (!hit) return null;
+  if (hit.id !== selectedId) select(hit.id);
   const item = selected();
-  const hit = view.pickHit(raycaster);
-  if (!item || !hit || hit.id !== item.id) return null;
+  if (!item) return null;
   dragFrom = { x: item.x, z: item.z, yaw: item.yaw, height: item.height, r: Math.hypot(item.x - THRONE.x, item.z - THRONE.z), th: angleOf(item.x, item.z) };
   dragFree = findOverlaps(kit, item.id).length === 0;
   if (move.circle) stage.showRing(THRONE, dragFrom.r);
@@ -270,13 +376,73 @@ stage.onDragEnd = () => {
   applyDrag();
   dragFrom = null;
   stage.showRing(null);
-  saveKit(kit);
+  persist();
 };
 
-stage.onTap = (raycaster) => {
-  const id = view.pick(raycaster);
+stage.onTap = (_raycaster, around) => {
+  const id = pickAround(around)?.id ?? null;
   if (id && id !== selectedId) select(id);
+  // セッティングのカスタムでは、パーツの無い所をタップすると選ぶのをやめる
+  else if (!id && selectedId && mode === 'setting') backToOverview();
 };
+
+// ── キーボード（Mac・iPad のキーボード） ──
+// ⌘Z / Ctrl+Z: 元に戻す、⇧⌘Z / Ctrl+Y: やり直す、Esc: 戻る、Delete: 削除（セッティング）、矢印: 少しずつ動かす（セッティング）
+window.addEventListener('keydown', (e) => {
+  const t = e.target as HTMLElement | null;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+  const mod = e.metaKey || e.ctrlKey;
+  const k = e.key.toLowerCase();
+  if (mod && k === 'z') {
+    e.preventDefault();
+    if (mode === 'view') return;
+    if (e.shiftKey) redo();
+    else undo();
+    return;
+  }
+  if (mod && k === 'y') {
+    e.preventDefault();
+    if (mode !== 'view') redo();
+    return;
+  }
+  if (mod) return;
+  if (e.key === 'Escape') {
+    if (ui.closeOverlayIfOpen()) return;
+    if (selectedId) backToOverview();
+    else if (mode !== 'view') setMode('view');
+    return;
+  }
+  const item = selected();
+  if (!item || mode !== 'setting') return;
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    e.preventDefault();
+    removeSelected();
+    return;
+  }
+  const arrows: Record<string, [number, number]> = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [1, 0], ArrowRight: [-1, 0] };
+  const a = arrows[e.key];
+  if (!a) return;
+  e.preventDefault();
+  const big = e.shiftKey;
+  editSelected((it) => {
+    const lim = placementLimits(it);
+    if (move.circle) {
+      // 円: 左右で角度（1° / ⇧ 5°）、上下でスローンからの距離（1cm / ⇧ 5cm）。向きも角度と同じだけ回す
+      const r = Math.hypot(it.x - THRONE.x, it.z - THRONE.z) + a[1] * (big ? 0.05 : 0.01);
+      const th0 = angleOf(it.x, it.z);
+      const th = th0 + a[0] * (big ? 5 : 1) * RAD;
+      it.x = clamp(Math.round((THRONE.x + r * Math.sin(th)) * 200) / 200, lim.pos.min, lim.pos.max);
+      it.z = clamp(Math.round((THRONE.z + r * Math.cos(th)) * 200) / 200, lim.pos.min, lim.pos.max);
+      it.yaw = Math.round(wrapDeg(it.yaw + (th - th0) / RAD));
+    } else {
+      // 自由: 奏者から見て上 = 奥、左 = 左（1cm / ⇧ 10cm）
+      const step = big ? 0.1 : 0.01;
+      it.x = clamp(Math.round((it.x + a[0] * step) * 200) / 200, lim.pos.min, lim.pos.max);
+      it.z = clamp(Math.round((it.z + a[1] * step) * 200) / 200, lim.pos.min, lim.pos.max);
+    }
+  }, true, 'keys');
+  ui.syncPlacement(item);
+});
 
 ui.showOverview();
 // 最初の 1 フレームが描けたら起動表示を消す

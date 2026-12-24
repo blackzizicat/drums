@@ -131,6 +131,12 @@ export class KitView {
     return new THREE.Box3().setFromObject(node.tilt).getBoundingSphere(new THREE.Sphere());
   }
 
+  /** 本体（太鼓の胴・シンバル）の箱。選んだ目印をその真下に出す */
+  footprint(id: string): THREE.Box3 | null {
+    const node = this.nodes.get(id);
+    return node ? new THREE.Box3().setFromObject(node.tilt) : null;
+  }
+
   /** from から見たとき、パーツ id が他のパーツに隠れる度合い（0〜5） */
   occlusion(id: string, from: THREE.Vector3, sphere: THREE.Sphere) {
     const fwd = sphere.center.clone().sub(from).normalize();

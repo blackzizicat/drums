@@ -22,10 +22,14 @@ export interface UIActions {
   /** パーツの編集を終えて、いまのモードの最初の画面へ戻る */
   done(): void;
   remove(): void;
-  /** 選択中パーツを書き換える。moved=true は位置の変更。 */
-  edit(fn: (item: KitItem) => void, moved?: boolean): void;
+  /** 選択中パーツを書き換える。moved=true は位置の変更。group が同じ変更が続くと、元に戻すときに 1 回にまとめる */
+  edit(fn: (item: KitItem) => void, moved?: boolean, group?: string): void;
   /** キット全体（カラー等）を書き換える */
-  editKit(fn: (kit: Kit) => void): void;
+  editKit(fn: (kit: Kit) => void, group?: string): void;
+  /** パーツを選ぶ（一覧から） */
+  pick(id: string): void;
+  undo(): void;
+  redo(): void;
   /** セッティングのカスタムでの動かし方（円の上か自由か、マス目に合わせるか） */
   moveOptions(): MoveOptions;
   setMove(patch: Partial<MoveOptions>): void;
@@ -66,10 +70,44 @@ export class UI {
   private overlay = h('div', { class: 'overlay' });
   private toastEl = h('div', { class: 'toast' });
   private toastTimer = 0;
+  // 元に戻す・やり直す（カスタムのモードの間だけ画面の上に出す）
+  private undoBtn = h('button', { class: 'pill', 'aria-label': '元に戻す', title: '元に戻す（⌘Z）', onclick: () => this.act.undo() }, '↶ 元に戻す');
+  private redoBtn = h('button', { class: 'pill', 'aria-label': 'やり直す', title: 'やり直す（⇧⌘Z）', onclick: () => this.act.redo() }, '↷');
+  private histBar = h('div', { class: 'histbar' }, this.undoBtn, this.redoBtn);
+  /** 左右のパネルの幅が変わったとき（絵をずらすため） */
+  onLayout: (left: number, right: number) => void = () => {};
   private placement: Partial<Record<'x' | 'z' | 'height' | 'yaw' | 'tilt' | 'dist' | 'ang', (n: number) => void>> = {};
 
   constructor(private act: UIActions) {
-    this.root.append(this.left, this.right, this.overlay, this.toastEl);
+    this.root.append(this.left, this.right, this.histBar, this.overlay, this.toastEl);
+    this.setHistory(false, false);
+    this.showHistory(false);
+    window.addEventListener('resize', () => this.layoutChanged());
+  }
+
+  setHistory(canUndo: boolean, canRedo: boolean) {
+    this.undoBtn.disabled = !canUndo;
+    this.redoBtn.disabled = !canRedo;
+  }
+
+  private showHistory(on: boolean) {
+    this.histBar.classList.toggle('show', on);
+  }
+
+  /** パネルの幅を測って知らせる（描き直しの後、次のフレームで） */
+  private layoutChanged() {
+    requestAnimationFrame(() => {
+      const l = this.left.childElementCount ? this.left.getBoundingClientRect().right : 0;
+      const r = this.right.childElementCount ? window.innerWidth - this.right.getBoundingClientRect().left : 0;
+      this.onLayout(l, r);
+    });
+  }
+
+  /** 開いているシートがあれば閉じて true */
+  closeOverlayIfOpen() {
+    if (!this.overlay.classList.contains('show')) return false;
+    this.closeOverlay();
+    return true;
   }
 
   toast(msg: string) {
@@ -93,14 +131,20 @@ export class UI {
       h('button', { class: 'pill', onclick: () => this.act.share() }, 'シェア'),
     );
     this.hint('ドラッグで視点を回転・ピンチでズーム');
+    this.showHistory(false);
+    this.layoutChanged();
   }
 
   /** カスタムのモードの最初の画面（パーツを選ぶ前） */
-  showModeHome(mode: Exclude<Mode, 'view'>) {
+  showModeHome(mode: Exclude<Mode, 'view'>, kit: Kit) {
     this.closeOverlay();
     this.cameraRail(mode);
     this.right.className = 'col right rail wide';
-    const items: Node[] = [h('div', { class: 'rail-label' }, mode === 'drum' ? 'ドラムのカスタム' : 'セッティング')];
+    const items: Node[] = [
+      h('div', { class: 'rail-label' }, mode === 'drum' ? 'ドラムのカスタム' : 'セッティング'),
+      // 小さいパーツや奥に隠れたパーツも選べるように、名前の一覧からも選べる
+      h('button', { class: 'pill', onclick: () => this.openPartsMenu(kit) }, '一覧から選ぶ'),
+    ];
     if (mode === 'setting') {
       items.push(
         h('button', { class: 'pill', onclick: () => this.openAddMenu() }, '＋ 追加'),
@@ -112,7 +156,9 @@ export class UI {
     }
     items.push(h('button', { class: 'pill accent', onclick: () => this.act.mode('view') }, '完了'));
     this.right.replaceChildren(...items);
-    this.hint(mode === 'drum' ? 'カスタムするパーツをタップ' : '動かすパーツをタップ');
+    this.hint(mode === 'drum' ? 'カスタムするパーツをタップ' : 'パーツをドラッグして動かす・タップで選ぶ');
+    this.showHistory(true);
+    this.layoutChanged();
   }
 
   private cameraRail(mode: Mode = 'view') {
@@ -148,6 +194,29 @@ export class UI {
   private hint(text: string) {
     this.root.querySelector('.hint')?.remove();
     this.root.append(h('div', { class: 'hint' }, text));
+  }
+
+  /** キットのパーツを名前で並べたシート。押すとそのパーツを選ぶ */
+  private openPartsMenu(kit: Kit) {
+    const order: ItemKind[] = ['kick', 'snare', 'tom', 'floor', 'hihat', 'crash', 'ride', 'splash', 'china'];
+    // 同じ種類は奏者の左から（1 タム、2 タム…の順）
+    const list = [...kit.items].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.x - a.x);
+    const titles = list.map(itemTitle);
+    // 名前が同じものが並ぶときは、奏者から見た左右を添える
+    const label = (it: KitItem, i: number) => {
+      if (titles.filter((t) => t === titles[i]).length < 2) return titles[i];
+      return `${titles[i]}（${it.x - THRONE.x >= 0 ? '左' : '右'}）`;
+    };
+    this.overlay.replaceChildren(
+      h('div', { class: 'sheet', onclick: (e: Event) => e.stopPropagation() },
+        h('div', { class: 'sheet-title' }, 'パーツを選ぶ'),
+        h('div', { class: 'grid' },
+          ...list.map((it, i) => h('button', { class: 'tile', onclick: () => { this.closeOverlay(); this.act.pick(it.id); } }, label(it, i))),
+        ),
+      ),
+    );
+    this.overlay.classList.add('show');
+    this.overlay.onclick = () => this.closeOverlay();
   }
 
   private openAddMenu() {
@@ -189,7 +258,8 @@ export class UI {
     if (mode === 'setting') {
       // セッティング: 左に配置のスライダー、右は名前と削除・戻るだけ。選んだパーツはドラッグで動かせる
       const m = this.act.moveOptions();
-      this.hint(m.circle ? 'パーツをドラッグするとスローンを中心に円の上を動きます' : 'パーツをドラッグして移動・ほかの所のドラッグで視点を回転');
+      this.hint(m.circle ? 'ドラッグでスローンを囲む円の上を動かす' : 'ドラッグで動かす');
+      this.showHistory(true);
       this.left.className = 'col left panel';
       this.renderPlacement(item);
       this.right.className = 'col right panel compact';
@@ -204,6 +274,7 @@ export class UI {
           h('button', { class: 'pill accent grow', onclick: () => this.act.done() }, '戻る'),
         ),
       );
+      this.layoutChanged();
       return;
     }
     // ドラムのカスタム: 右にサイズ・ヘッド・色など。位置は変えない（パーツは動かない）
@@ -212,6 +283,8 @@ export class UI {
     this.right.className = 'col right panel';
     this.right.replaceChildren();
     this.renderDetail(item, kit);
+    this.showHistory(true);
+    this.layoutChanged();
   }
 
   /** ドラッグなどパネル外で動かした値を、スライダー表示へ反映する */
@@ -233,7 +306,7 @@ export class UI {
       input.addEventListener('input', () => {
         const n = Number(input.value);
         out.textContent = fmt(n);
-        this.act.edit((it) => { it[key] = n; }, moved);
+        this.act.edit((it) => { it[key] = n; }, moved, `slider:${key}`);
       });
       rows.push(h('label', { class: 'slider' }, h('span', { class: 'lab' }, label), out, input));
       this.placement[key] = (n) => {
@@ -260,7 +333,7 @@ export class UI {
             it.x = clamp(Math.round((THRONE.x + dist * Math.sin(ang * RAD)) * 200) / 200, lim.pos.min, lim.pos.max);
             it.z = clamp(Math.round((THRONE.z + dist * Math.cos(ang * RAD)) * 200) / 200, lim.pos.min, lim.pos.max);
             if (key === 'ang') it.yaw = Math.round((((it.yaw + ang - p.ang + 180) % 360) + 360) % 360 - 180);
-          }, true);
+          }, true, `slider:${key}`);
           this.placement.yaw?.(item.yaw);
         });
         rows.push(h('label', { class: 'slider' }, h('span', { class: 'lab' }, label), out, input));
@@ -311,7 +384,7 @@ export class UI {
       );
 
     // 色の見本の並び。選ぶと apply に色と仕上げを渡す（好きな色はつやありにする）
-    const swatches = (cur: { color: string; finish: ShellFinish }, apply: (c: { color: string; finish: ShellFinish }) => void) =>
+    const swatches = (cur: { color: string; finish: ShellFinish }, apply: (c: { color: string; finish: ShellFinish }, group?: string) => void) =>
       h('div', { class: 'swatches' },
         ...SHELL_SWATCHES.map((s) => h('button', {
           class: s.color === cur.color && s.finish === cur.finish ? `sw ${s.finish} on` : `sw ${s.finish}`,
@@ -321,7 +394,7 @@ export class UI {
         h('label', { class: 'sw custom', title: '好きな色' },
           h('input', {
             type: 'color', value: cur.color,
-            oninput: (e: Event) => apply({ color: (e.target as HTMLInputElement).value, finish: cur.finish === 'wood' || cur.finish === 'burst' ? 'gloss' : cur.finish }),
+            oninput: (e: Event) => apply({ color: (e.target as HTMLInputElement).value, finish: cur.finish === 'wood' || cur.finish === 'burst' ? 'gloss' : cur.finish }, 'color'),
             onchange: rerender,
           }),
         ),
@@ -351,13 +424,13 @@ export class UI {
             d.snareShell = k;
             if (k === 'paint' && !d.shellColor) d.shellColor = { ...kit.shell };
           })),
-          kind === 'paint' && swatches(own, (c) => this.act.edit((it) => { (it as DrumItem).shellColor = c; })),
+          kind === 'paint' && swatches(own, (c, g) => this.act.edit((it) => { (it as DrumItem).shellColor = c; }, false, g)),
           kind === 'matched' && h('div', { class: 'sec-note' }, 'タム・フロアタム・バスドラムと同じ色です。色はそれらを選んで変えます'),
         );
       } else {
         const follows = kit.items.some((i) => i.type === 'drum' && i.kind === 'snare' && (i.snareShell ?? 'matched') === 'matched');
         section('胴の色（タム・フロアタム・バスドラム共通）',
-          swatches(kit.shell, (c) => this.act.editKit((k) => { k.shell = c; })),
+          swatches(kit.shell, (c, g) => this.act.editKit((k) => { k.shell = c; }, g)),
           h('div', { class: 'sec-note' }, follows
             ? 'スネアは「ほかの太鼓と同じ色」にしているので、スネアも一緒に変わります'
             : 'スネアは別の胴にしているので変わりません'),

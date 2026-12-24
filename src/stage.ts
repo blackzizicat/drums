@@ -10,6 +10,9 @@ import { buildThrone } from './build/hardware';
 import { concreteTexture, plankTexture, rugTexture } from './build/materials';
 import { REAL, applySet } from './assets';
 
+/** 指の位置から dx, dy ピクセルずらした所へのレイ（細いパーツを指で押しやすくするため、周りも調べる） */
+export type AimAround = (dx: number, dy: number) => THREE.Raycaster;
+
 export type CameraPreset = 'quarter' | 'front' | 'player' | 'top' | 'elevFront' | 'elevBack' | 'elevLeft' | 'elevRight';
 
 const PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
@@ -165,10 +168,10 @@ export class Stage {
   readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 60);
   readonly renderer: THREE.WebGLRenderer;
   readonly controls: OrbitControls;
-  /** 画面タップ（ドラッグではない）時に呼ばれる */
-  onTap: (raycaster: THREE.Raycaster) => void = () => {};
+  /** 画面タップ（ドラッグではない）時に呼ばれる。around(dx, dy) は指の位置から dx, dy ピクセルずらしたレイ */
+  onTap: (raycaster: THREE.Raycaster, around: AimAround) => void = () => {};
   /** 指を置いた位置がドラッグできるパーツなら、その掴んだ点を返す */
-  dragStart: (raycaster: THREE.Raycaster) => THREE.Vector3 | null = () => null;
+  dragStart: (raycaster: THREE.Raycaster, around: AimAround) => THREE.Vector3 | null = () => null;
   /** true: 選んだパーツを押した瞬間に掴む（セッティングのモード）。false: 長押ししてから掴む */
   immediateDrag = false;
   /** パーツを掴んだ（true）・離した（false）とき */
@@ -194,6 +197,11 @@ export class Stage {
   private grid = new THREE.Group();
   private gridMats: THREE.LineBasicMaterial[] = [];
   private ring: THREE.LineLoop;
+  /** 選んでいるパーツの足もとに出す目印 */
+  private marker = new THREE.Group();
+  private markerMats: THREE.MeshBasicMaterial[] = [];
+  /** パネルに隠れない所の真ん中へ絵をずらす量（ピクセル。目標と今の値） */
+  private inset = { want: 0, now: 0 };
 
   constructor(private canvas: HTMLCanvasElement) {
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }));
@@ -300,6 +308,20 @@ export class Stage {
     this.ring.renderOrder = 3;
     this.ring.visible = false;
     this.scene.add(this.ring);
+    const disc = new THREE.MeshBasicMaterial({ color: '#ff9a3c', transparent: true, opacity: 0.14, depthWrite: false });
+    const edge = new THREE.MeshBasicMaterial({ color: '#ff9a3c', transparent: true, opacity: 0.85, depthWrite: false });
+    this.markerMats = [disc, edge];
+    const discMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 64), disc);
+    const rimMesh = new THREE.Mesh(new THREE.RingGeometry(0.965, 1, 96), edge);
+    for (const m of [discMesh, rimMesh]) {
+      m.rotation.x = -Math.PI / 2;
+      m.renderOrder = 3;
+      this.marker.add(m);
+    }
+    rimMesh.position.y = 0.001;
+    this.marker.position.y = 0.016;
+    this.marker.visible = false;
+    this.scene.add(this.marker);
 
     // カメラ操作（1 本指: 回転 / 2 本指: ズーム・移動）
     const c = (this.controls = new OrbitControls(this.camera, canvas));
@@ -369,6 +391,25 @@ export class Stage {
   /** 床のマス目を出す・消す */
   setGrid(on: boolean) {
     this.grid.visible = on;
+  }
+
+  /** 選んでいるパーツの目印。box はパーツ全体（スタンド込み）の箱。null で消す */
+  setMarker(box: THREE.Box3 | null) {
+    this.marker.visible = !!box && !box.isEmpty();
+    if (!box || box.isEmpty()) return;
+    const c = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const r = THREE.MathUtils.clamp(Math.max(size.x, size.z) / 2 + 0.04, 0.16, 0.75);
+    this.marker.position.set(c.x, 0.016, c.z);
+    this.marker.scale.set(r, 1, r);
+  }
+
+  /**
+   * 左右のパネルに隠れていない所の真ん中が絵の真ん中になるよう、絵を横へずらす（ピクセル）。
+   * 左のパネルの幅 left、右のパネルの幅 right。滑らかに動かす
+   */
+  setInset(left: number, right: number) {
+    this.inset.want = (right - left) / 2;
   }
 
   /** ドラッグ中の円の道筋（中心・半径）。null で消す */
@@ -487,9 +528,41 @@ export class Stage {
         this.controls.enabled = true;
       }
     }
-    if (!this.fly) this.controls.update();
+    if (!this.fly) {
+      this.controls.update();
+      this.keepTargetNearKit();
+    }
+    const ins = this.inset;
+    if (Math.abs(ins.want - ins.now) > 0.3) {
+      ins.now += (ins.want - ins.now) * 0.18;
+      this.applyInset();
+    } else if (ins.now !== ins.want) {
+      ins.now = ins.want;
+      this.applyInset();
+    }
+    if (this.marker.visible) this.markerMats[1].opacity = 0.6 + 0.3 * Math.sin(now / 260);
     this.onBeforeRender();
     this.composer.render();
+  }
+
+  /** 2 本指などで視点を平行に動かしすぎて、キットが画面から消えないようにする */
+  private keepTargetNearKit() {
+    const t = this.controls.target;
+    const k = this.flat ? 1.6 : 1;
+    const x = THREE.MathUtils.clamp(t.x, -1.6 * k, 1.6 * k);
+    const y = THREE.MathUtils.clamp(t.y, 0, 1.7);
+    const z = THREE.MathUtils.clamp(t.z, -2.0 * k, 1.3 * k);
+    if (x === t.x && y === t.y && z === t.z) return;
+    const d = new THREE.Vector3(x - t.x, y - t.y, z - t.z);
+    t.add(d);
+    this.camera.position.add(d);
+  }
+
+  private applyInset() {
+    const w = window.innerWidth, h = window.innerHeight;
+    if (Math.abs(this.inset.now) < 0.5) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(w, h, this.inset.now, 0, w, h);
+    this.camera.updateProjectionMatrix();
   }
 
   private resize() {
@@ -498,7 +571,7 @@ export class Stage {
     this.composer.setPixelRatio(PIXEL_RATIO);
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.applyInset();
   }
 
   private bindTap() {
@@ -510,6 +583,15 @@ export class Stage {
       const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       this.raycaster.setFromCamera(ndc, this.camera);
       return this.raycaster;
+    };
+    const around = (e: PointerEvent): AimAround => {
+      const rect = el.getBoundingClientRect();
+      const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      return (dx, dy) => {
+        const r = new THREE.Raycaster();
+        r.setFromCamera(new THREE.Vector2(((x + dx) / rect.width) * 2 - 1, -((y + dy) / rect.height) * 2 + 1), this.camera);
+        return r;
+      };
     };
 
     // パーツのドラッグ移動。掴めるのは dragStart が点を返したとき（セッティングのモードで選んだパーツ）だけ。
@@ -537,7 +619,7 @@ export class Stage {
     };
     el.addEventListener('pointerdown', (e) => {
       if (drag || pending || touches > 0 || this.fly) return;
-      const grab = this.dragStart(aim(e));
+      const grab = this.dragStart(aim(e), around(e));
       if (!grab) return;
       if (this.immediateDrag || e.shiftKey || e.altKey) {
         e.stopImmediatePropagation();
@@ -586,7 +668,7 @@ export class Stage {
       start = null;
       if (cancelled || this.fly) return;
       if (Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8 || performance.now() - s.t > 400) return;
-      this.onTap(aim(e));
+      this.onTap(aim(e), around(e));
     };
     el.addEventListener('pointerup', (e) => end(e, false));
     el.addEventListener('pointercancel', (e) => end(e, true));
