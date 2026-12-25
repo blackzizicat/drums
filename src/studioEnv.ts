@@ -81,7 +81,19 @@ function hdrSampler(hdr: THREE.DataTexture | null) {
  * スタジオの環境画像（RGBA Float32、正距円筒、1 行目が真下）を作る。
  * hdr が無ければ暗い壁と床の箱にする。
  */
-export function buildStudioEquirect(hdr: THREE.DataTexture | null, width = 1024, height = 512) {
+/**
+ * 下半分（床）の明るさ（線形）。null なら HDRI の床のまま。
+ * HDRI の床は明るい木の床（茶色）で、画面の暗いスタジオの床と合わず、クロームが茶色く低いコントラストに見えた。
+ * パストレースの画で測った床とラグの明るさに置き換える
+ */
+export interface Ground {
+  rug: THREE.Color;
+  floor: THREE.Color;
+  /** 地平線のすぐ下の床。斜めから見る床はつやで明るく映る（パストレースの画で遠くの床は近くの約 3 倍） */
+  grazing: THREE.Color;
+}
+
+export function buildStudioEquirect(hdr: THREE.DataTexture | null, ground: Ground | null = null, width = 1024, height = 512) {
   const ps = panels();
   const sample = hdrSampler(hdr);
   const data = new Float32Array(width * height * 4);
@@ -106,6 +118,22 @@ export function buildStudioEquirect(hdr: THREE.DataTexture | null, width = 1024,
         bg[0] = c.r;
         bg[1] = c.g;
         bg[2] = c.b;
+      }
+      if (ground && dir.y < 0) {
+        // 水平に近いほど遠くの床（斜めから見るので明るめ）、真下に近いほどキットの下のラグ
+        const dn = -dir.y;
+        const k = Math.min(1, dn / 0.05); // 地平線のすぐ下でなだらかに切り替える
+        const rr = Math.min(1, Math.max(0, (dn - 0.2) / 0.3));
+        const gz = Math.min(1, dn / 0.6); // 0 = 地平線（つやで明るい床）、1 = 近くの床
+        const flr = ground.grazing.r + (ground.floor.r - ground.grazing.r) * gz;
+        const flg = ground.grazing.g + (ground.floor.g - ground.grazing.g) * gz;
+        const flb = ground.grazing.b + (ground.floor.b - ground.grazing.b) * gz;
+        const fr = flr + (ground.rug.r - flr) * rr;
+        const fg = flg + (ground.rug.g - flg) * rr;
+        const fb = flb + (ground.rug.b - flb) * rr;
+        bg[0] += (fr - bg[0]) * k;
+        bg[1] += (fg - bg[1]) * k;
+        bg[2] += (fb - bg[2]) * k;
       }
       let r = bg[0], g = bg[1], b = bg[2];
       for (const p of ps) {

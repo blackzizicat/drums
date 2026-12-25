@@ -10,6 +10,8 @@ import * as THREE from 'three/webgpu';
  * 視点が止まったときの写真モード（パストレース）は本当の反射を追うので、これは使わない。
  */
 
+/** 確認用: ?probeall で金属以外（胴・ヘッド）にも周りの光を使う（ライトプローブ） */
+const ALL = new URLSearchParams(location.search).has('probeall');
 const SIZE = 128; // 1 面の画素。荒い映り込みで十分（金属の粗さでぼける）
 const DEBOUNCE = 400; // キットが変わってから撮り始めるまで（ms）。ドラッグ中に撮り続けないため
 
@@ -139,7 +141,8 @@ export class ReflectionProbes {
         return mat;
       }
     }
-    if ((std.metalness ?? 0) < 0.5) return mat;
+    if ((std.metalness ?? 0) < 0.5 && !ALL) return mat;
+    if ((std as THREE.MeshPhysicalMaterial).transmission > 0) return mat; // 透けるヘッドはそのまま
     let c = p.clones.get(mat) as THREE.MeshStandardMaterial | undefined;
     if (!c) {
       c = std.clone();

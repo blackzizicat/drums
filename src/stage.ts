@@ -175,7 +175,16 @@ export class Stage {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
 
-    this.envMap = buildStudioEquirect(REAL.env);
+    // 確認用: ?hdrifloor で HDRI の床のまま（以前の見た目）
+    const params = new URLSearchParams(location.search);
+    const ground = params.has('hdrifloor') ? null : {
+      // パストレースの画（スタジオの背景）で測った床とラグの明るさを目安に、クロームの脚の明るさが
+      // パストレースの画に近くなるよう約 2 倍にした値（測った値そのままでは脚が黒く沈んだ）
+      rug: new THREE.Color(0.085, 0.062, 0.045),
+      floor: new THREE.Color(0.075, 0.077, 0.085),
+      grazing: new THREE.Color(0.55, 0.57, 0.62),
+    };
+    this.envMap = buildStudioEquirect(REAL.env, ground);
     this.scene.environment = this.envMap;
     this.scene.environmentRotation.y = REAL.envRotation;
     if (REAL.textures.rug) {
