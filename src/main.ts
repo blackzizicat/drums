@@ -26,6 +26,7 @@ const PHOTO_MODE = new URLSearchParams(location.search).has('photo');
 stage.photoEnabled = PHOTO_MODE;
 stage.sceneVersion = () => view.version;
 stage.probeTargets = () => view.probeTargets();
+stage.kitBounds = () => view.bounds();
 stage.beforePhoto = () => view.showAllDetail();
 
 let selectedId: string | null = null;

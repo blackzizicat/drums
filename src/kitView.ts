@@ -159,6 +159,11 @@ export class KitView {
   }
 
   /** 本体（太鼓の胴・シンバル）の箱。選んだ目印をその真下に出す */
+  /** キット全体の箱（間接光の表を合わせる） */
+  bounds(): THREE.Box3 {
+    return new THREE.Box3().setFromObject(this.group);
+  }
+
   footprint(id: string): THREE.Box3 | null {
     const node = this.nodes.get(id);
     return node ? new THREE.Box3().setFromObject(node.tilt) : null;

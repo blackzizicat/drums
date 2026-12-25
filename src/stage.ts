@@ -5,6 +5,7 @@ import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { buildStudioEquirect } from './studioEnv';
 import { ReflectionProbes } from './probes';
+import { GlobalIllumination } from './gi';
 import { buildThrone } from './build/hardware';
 import { concreteTexture, plankTexture, rugTexture, setSceneEnvironment } from './build/materials';
 import { REAL, applySet } from './assets';
@@ -125,6 +126,8 @@ export class Stage {
   photoEnabled = false;
   /** シーンの形の版（変わったら写真モードが取り込み直す） */
   sceneVersion: () => number = () => 0;
+  /** キット全体の箱（kitView.bounds） */
+  kitBounds: () => THREE.Box3 = () => new THREE.Box3();
   /** 周りの映り込みを撮るパーツ（kitView.probeTargets） */
   probeTargets: () => { id: string; center: THREE.Vector3; objects: THREE.Object3D[]; assign: THREE.Object3D[] }[] = () => [];
   /** 写真モードに入る直前（小物をすべて出すなど） */
@@ -156,6 +159,8 @@ export class Stage {
   private photo: { pt: any; version: number; active: boolean; busy: boolean; done: boolean; samples: number } | null | undefined = null;
   private photoLoading = false;
   private probes: ReflectionProbes | null = null;
+  /** 間接光の焼き込み（gi.ts） */
+  gi: GlobalIllumination | null = null;
   private lastMove = 0;
   private pointerDown = false;
   /** 後処理の重さ（0: すべて、1: 間接光なし） */
@@ -193,8 +198,8 @@ export class Stage {
     }
 
     // ライト
-    // 環境マップが主な補助光なので、半球光は控えめに（強いと陰影が平らになる）
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#30281f', 0.18));
+    // 半球光は使わない。どこにも同じだけ当たる光なので陰影が平らになり、写真モード（パストレースは
+    // 半球光を扱わない）より全体が明るく見えていた。補助光は環境の光と間接光の焼き込み（gi.ts）が受け持つ
     const key = (this.key = new THREE.DirectionalLight('#fff4e6', 2.6));
     key.position.set(2.6, 5, 3.2);
     key.castShadow = true;
@@ -297,6 +302,25 @@ export class Stage {
     await this.renderer.init();
     // 確認用: ?noprobe で周りの映り込みを止める
     if (!new URLSearchParams(location.search).has('noprobe')) this.probes = new ReflectionProbes(this.renderer, this.scene, () => this.envMap);
+    // 確認用: ?nogi で間接光の焼き込みを止める
+    if (!new URLSearchParams(location.search).has('nogi')) {
+      try {
+        this.gi = new GlobalIllumination(
+          this.renderer,
+          this.scene,
+          () => this.envMap,
+          () => {
+            const v = this.marker.visible;
+            this.marker.visible = false;
+            return () => { this.marker.visible = v; };
+          },
+          () => this.probes?.invalidate(),
+        );
+      } catch (e) {
+        console.warn('間接光の焼き込みを使えません', e);
+        this.gi = null;
+      }
+    }
     this.buildPipeline();
     this.resize();
     // 確認用: ?noloop なら描画のループを回さない（撮影スクリプトが snapshot で描く）
@@ -382,11 +406,39 @@ export class Stage {
     if (pp && debug[pp]) pipeline.outputNode = debug[pp] as typeof final;
   }
 
+  private stepGi(now: number): boolean {
+    if (!this.gi) return false;
+    try {
+      return this.gi.step(this.sceneVersion(), this.kitBounds, now);
+    } catch (e) {
+      console.warn('間接光の焼き込みに失敗したので止めます', e);
+      this.scene.remove(this.gi.grid);
+      this.gi = null;
+      return false;
+    }
+  }
+
+  /** すぐに間接光を焼く（最初の表示と撮影スクリプト） */
+  bakeGiNow() {
+    if (!this.gi) return;
+    try {
+      this.gi.bake(this.kitBounds());
+    } catch (e) {
+      console.warn('間接光の焼き込みに失敗したので止めます', e);
+      this.scene.remove(this.gi.grid);
+      this.gi = null;
+    }
+  }
+
   /**
    * 確認用: 画面ではなく画像に n フレーム描いて PNG の data URL を返す
    * （ヘッドレスのブラウザでは WebGPU の画面への表示ができないため）
    */
   async snapshot(n = 12) {
+    if (this.gi) {
+      this.stepGi(performance.now());
+      if (this.gi?.baking) this.bakeGiNow();
+    }
     this.probes?.flush(this.sceneVersion(), this.probeTargets());
     const w = this.canvas.width, h = this.canvas.height;
     const rt = new THREE.RenderTarget(w, h, { type: THREE.UnsignedByteType });
@@ -705,7 +757,9 @@ export class Stage {
       this.photo.active = false;
       this.onPhotoState('off');
     }
-    this.probes?.step(this.sceneVersion(), this.probeTargets, now);
+    // 間接光を焼いたフレームは映り込みを撮らない（1 フレームの仕事を減らす。次のフレームから撮り直す）
+    const baked = this.stepGi(now);
+    if (!baked) this.probes?.step(this.sceneVersion(), this.probeTargets, now);
     this.onBeforeRender();
     this.pipeline.render();
     this.watchSpeed(now);
