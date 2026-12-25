@@ -139,6 +139,7 @@ export class Stage {
   private raycaster = new THREE.Raycaster();
   private fly: Fly | null = null;
   private key: THREE.DirectionalLight;
+  private rim: THREE.DirectionalLight;
   private spots = new THREE.Group();
   private floorMat = new THREE.MeshStandardMaterial();
   private rugMat = new THREE.MeshStandardMaterial({ roughness: 1, map: rugTexture(), bumpMap: rugTexture(), bumpScale: 1.2 });
@@ -209,7 +210,7 @@ export class Stage {
     key.shadow.radius = 4;
     Object.assign(key.shadow.camera, { left: -2.6, right: 2.6, top: 2.6, bottom: -2.6, near: 0.5, far: 14 });
     this.scene.add(key);
-    const rim = new THREE.DirectionalLight('#bcd4ff', 0.9);
+    const rim = (this.rim = new THREE.DirectionalLight('#bcd4ff', 0.9 / Math.PI));
     rim.position.set(-3, 2.5, -3);
     // 実際のスタジオのように影が 2 方向に出る。こちらは薄く大きくぼかす
     rim.castShadow = true;
@@ -358,7 +359,9 @@ export class Stage {
     const q = this.quality;
     let lit: THREE.Node<'vec4'> = color;
     let gi: ReturnType<typeof ssgi> | null = null;
-    if (q < 1) {
+    // 画面から陰と間接光を推定する処理（SSGI）は、間接光の焼き込み（gi.ts）が使えないときだけ使う。
+    // 焼き込みと二重になるうえ、遠くの床まで暗くしていた（写真モードの画と比べて約半分）。iPhone でも軽くなる
+    if (q < 1 && !this.gi) {
       gi = ssgi(color, depth, normal, this.camera);
       gi.sliceCount.value = 2;
       gi.stepCount.value = 8;
@@ -541,11 +544,16 @@ export class Stage {
     // 図面に近い見え方では遠くから見るので、霧もその分だけ遠ざける
     const k = this.flat ? FLAT_K : 1;
     // 霧は遠くの床の端を隠すだけにする（近くに掛けると床が暗く沈み、霧の無いパストレースの画と違った）
-    this.scene.fog = new THREE.Fog(b.bg, 12 * k, 28 * k);
+    // 床の半径は 30m。20m から掛け始めて床の端（30m）で背景の色になる
+    this.scene.fog = new THREE.Fog(b.bg, 20 * k, 31 * k);
     this.scene.environmentIntensity = b.env * (REAL.env ? REAL.envIntensity : 1);
     // 胴の内側など、環境の光を弱めた素材にも同じ環境を渡す（WebGPU では素材に渡さないと強さが効かない）。
     // 床とラグは弱めない（パストレースは素材の映り込みの強さを使わないので、それに合わせる）
     setSceneEnvironment(this.envMap, this.scene.environmentIntensity);
+    // 床だけ環境の光を強める。照明の明るさを写真モードに合わせると床が写真モードの約半分の明るさになったので、
+    // 写真モードの画で測った遠くの床の明るさ（線形で約 0.1）に合わせた値
+    this.floorMat.envMap = this.envMap;
+    this.floorMat.envMapIntensity = this.scene.environmentIntensity * 1.7;
     this.probes?.invalidate(); // 床の色が変わったので周りの映り込みを撮り直す
     this.floorMat.color.set(b.floor);
     this.floorMat.roughness = b.floorRough;
@@ -566,7 +574,10 @@ export class Stage {
     if (REAL.textures.rug) this.rugMat.color.lerp(new THREE.Color('#ffffff'), 0.5);
     // 太陽光のような点の光は、クロームに小さく白い点として飛んで映る。影を落とす役が主なので弱め、
     // 映り込みはソフトボックスの環境に任せる。
-    this.key.intensity = b.key * 0.7;
+    // 写真モード（パストレース）と同じ明るさにするため π で割る。照明だけにして両方で撮ると、
+    // 普段の描画のほうが約 3 倍明るかった（ヘッドの明るさ 0.68 対 0.20）
+    this.key.intensity = (b.key * 0.7) / Math.PI;
+    this.rim.intensity = 0.9 / Math.PI;
     this.spots.visible = !!b.spots;
   }
 
@@ -633,8 +644,8 @@ export class Stage {
     this.controls.maxPolarAngle = on ? Math.PI / 2 : Math.PI / 2 - 0.04;
     const fog = this.scene.fog as THREE.Fog | null;
     if (fog) {
-      fog.near = 12 * (on ? FLAT_K : 1);
-      fog.far = 28 * (on ? FLAT_K : 1);
+      fog.near = 20 * (on ? FLAT_K : 1);
+      fog.far = 31 * (on ? FLAT_K : 1);
     }
     this.preset(next);
   }
