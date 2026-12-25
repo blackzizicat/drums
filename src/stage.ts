@@ -41,14 +41,18 @@ const FLAT_K = Math.tan((FOV * Math.PI) / 360) / Math.tan((FLAT_FOV * Math.PI) /
 
 // 後処理（画面内の反射・間接光・時間方向のアンチエイリアス）込みで滑らかに動くよう、画素の密度は 2 倍まで
 const PIXEL_RATIO = Math.min(window.devicePixelRatio, 2);
-/** 写真モードで 1 画素あたりに追う光の数。ここまで来たらノイズ除去をかけて止める */
-const PHOTO_SAMPLES = 64;
 /**
- * iPhone などのタッチ端末では、写真モードの解像度を画面の半分（画素数 1/4）にして、
- * 仕上がりまでの時間と発熱を抑える（ノイズ除去のあと画面の大きさへ引き伸ばす）。
- * 決めた値の根拠は実機での計測ではなく見積もり。iPhone で試して調整する
+ * 写真モードで 1 画素あたりに追う光の数。ここまで来たらノイズ除去をかけて止める。
+ * 64 では Mac のブラウザでも仕上がりが遅かった（かつやさん）。ノイズ除去が効くので 24 で十分
  */
-const PHOTO_SCALE = matchMedia('(pointer: coarse)').matches ? 0.5 : 1;
+const PHOTO_SAMPLES = 24;
+/**
+ * 写真モードの解像度。Retina や iPhone の細かい画素（2 倍）では、画面の 1 点に 4 画素を追うことになり遅い。
+ * 画面の点の数（CSS ピクセル）に合わせて追い、ノイズ除去のあと引き伸ばす
+ */
+const PHOTO_SCALE = 1 / PIXEL_RATIO;
+/** 1 フレームに進める光の経路の数。既定（25 万）では Retina の画面 1 枚分に数十フレームかかった。止まっている間なので多めに */
+const PHOTO_FRAME_BUDGET = matchMedia('(pointer: coarse)').matches ? 600_000 : 1_200_000;
 /** 視点が止まってから写真モードに入るまで（ms） */
 const PHOTO_DELAY = 700;
 
@@ -165,7 +169,7 @@ export class Stage {
   constructor(private canvas: HTMLCanvasElement) {
     // WebGPU で描く（使えない端末では three.js が自動で WebGL2 に切り替える）。
     // 輪郭のギザギザは MSAA ではなく時間方向のアンチエイリアス（TRAA）で消す（画面内の反射・間接光のノイズも一緒に均す）
-    const r = (this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', requiredLimits: gpuLimits, forceWebGL: new URLSearchParams(location.search).has('webgl') }));
+    const r = (this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', requiredLimits: gpuLimits, trackTimestamp: true, forceWebGL: new URLSearchParams(location.search).has('webgl') }));
     r.setPixelRatio(PIXEL_RATIO);
     r.toneMapping = THREE.NeutralToneMapping; // 選んだ色が濁らない
     r.toneMappingExposure = 1.0;
@@ -776,9 +780,13 @@ export class Stage {
         import('three-mesh-bvh/worker'),
       ]);
       const pt = new WebGPUPathTracer(this.renderer);
-      pt.maxBounces = 8;
+      pt.maxBounces = 5; // クロームどうしの映り込みも 5 回で足りる（8 回より速い）
       pt.maxSamples = PHOTO_SAMPLES;
       pt.renderScale = PHOTO_SCALE;
+      pt.frameBudget = PHOTO_FRAME_BUDGET;
+      // 端末が GPU の時間を測れるなら、1 フレーム 30ms に収まる範囲で経路の数を自動で増減する
+      pt.adaptiveFrameBudget = true;
+      pt.targetFrameTime = 30;
       pt.minSamples = 2;
       pt.renderDelay = 120;
       pt.fadeDuration = 400;
