@@ -1,13 +1,12 @@
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView, packNormalToRGB, unpackRGBToNormal, diffuseColor, metalness, roughness, velocity, vec2, vec3, vec4, float, sample, screenUV, smoothstep, length, blendColor, renderOutput, texture, transmission } from 'three/tsl';
+import { pass, mrt, output, normalView, packNormalToRGB, unpackRGBToNormal, diffuseColor, metalness, roughness, velocity, vec2, vec3, vec4, float, sample, screenUV, smoothstep, length, renderOutput, texture, transmission } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
-import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { buildStudioEquirect } from './studioEnv';
 import { ReflectionProbes } from './probes';
 import { buildThrone } from './build/hardware';
-import { concreteTexture, plankTexture, rugTexture } from './build/materials';
+import { concreteTexture, plankTexture, rugTexture, setSceneEnvironment } from './build/materials';
 import { REAL, applySet } from './assets';
 
 /** 指の位置から dx, dy ピクセルずらした所へのレイ（細いパーツを指で押しやすくするため、周りも調べる） */
@@ -138,8 +137,8 @@ export class Stage {
   private fly: Fly | null = null;
   private key: THREE.DirectionalLight;
   private spots = new THREE.Group();
-  private floorMat = new THREE.MeshStandardMaterial({ envMapIntensity: 0.35 });
-  private rugMat = new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0.25, map: rugTexture(), bumpMap: rugTexture(), bumpScale: 1.2 });
+  private floorMat = new THREE.MeshStandardMaterial();
+  private rugMat = new THREE.MeshStandardMaterial({ roughness: 1, map: rugTexture(), bumpMap: rugTexture(), bumpScale: 1.2 });
   private planks = plankTexture();
   private concrete = concreteTexture();
   private saved: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
@@ -159,7 +158,7 @@ export class Stage {
   private probes: ReflectionProbes | null = null;
   private lastMove = 0;
   private pointerDown = false;
-  /** 後処理の重さ（0: すべて、1: 間接光なし、2: 反射もなし） */
+  /** 後処理の重さ（0: すべて、1: 間接光なし） */
   private quality = 0;
   private frameTimes: number[] = [];
   private lastFrame = 0;
@@ -322,7 +321,7 @@ export class Stage {
     const normal = sample((uv) => unpackRGBToNormal(normalTex.sample(uv).rgb));
 
     // 間接光と陰。半径はメートルではなく画面上の大きさ（useScreenSpaceSampling）
-    // 重い端末では quality を下げて組み直す（1: 間接光なし、2: 反射もなし）
+    // 重い端末では quality を下げて組み直す（1: 間接光なし）
     const q = this.quality;
     let lit: THREE.Node<'vec4'> = color;
     let gi: ReturnType<typeof ssgi> | null = null;
@@ -338,16 +337,9 @@ export class Stage {
       lit = vec4(color.rgb.mul(gi.a).add(diffuse.rgb.mul(float(1).sub(diffuse.a)).mul(gi.rgb)), color.a);
     }
 
-    // 金属の面だけに画面内の反射を足す（塗装やヘッドは環境画像の映り込みのまま）
-    let withRefl: THREE.Node<'vec4'> = lit;
-    let refl: ReturnType<typeof ssr> | null = null;
-    if (q < 2) {
-      refl = ssr(color, depth, normal, { metalnessNode: diffuse.a, roughnessNode: normalTex.a, camera: this.camera });
-      refl.maxDistance.value = 1.2;
-      refl.thickness.value = 0.02;
-      refl.quality.value = 0.6;
-      withRefl = blendColor(lit, refl);
-    }
+    // 画面内の反射（SSR）は使わない。隣のドラムの映り込みはパーツごとの映り込み（probes.ts）が受け持つ。
+    // SSR はシンバルの縁の外へ黒くにじみ、裏側の縁に黒い筋も出た（パストレースの画には無い）。iPhone で軽くもなる
+    const withRefl: THREE.Node<'vec4'> = lit;
 
     const aa = traa(withRefl, depth, vel, this.camera);
     // TRAA は毎フレーム視点を少しずらす（setViewOffset）ので、パネルを避けて絵をずらす量（inset）をその上に足し、
@@ -378,7 +370,6 @@ export class Stage {
     const pp = new URLSearchParams(location.search).get('pp');
     const debug: Record<string, unknown> = { raw: color, lit, refl: withRefl, aa };
     if (gi) Object.assign(debug, { gi: vec4(gi.rgb, 1), ao: vec4(vec3(gi.a), 1) });
-    if (refl) debug.ssr = vec4(refl.rgb, 1);
     if (pp && debug[pp]) pipeline.outputNode = debug[pp] as typeof final;
   }
 
@@ -488,8 +479,13 @@ export class Stage {
     for (const m of this.gridMats) m.color.set(b.plain ? '#20242c' : '#ffffff');
     // 図面に近い見え方では遠くから見るので、霧もその分だけ遠ざける
     const k = this.flat ? FLAT_K : 1;
-    this.scene.fog = new THREE.Fog(b.bg, 4.5 * k, 13 * k);
+    // 霧は遠くの床の端を隠すだけにする（近くに掛けると床が暗く沈み、霧の無いパストレースの画と違った）
+    this.scene.fog = new THREE.Fog(b.bg, 12 * k, 28 * k);
     this.scene.environmentIntensity = b.env * (REAL.env ? REAL.envIntensity : 1);
+    // 胴の内側など、環境の光を弱めた素材にも同じ環境を渡す（WebGPU では素材に渡さないと強さが効かない）。
+    // 床とラグは弱めない（パストレースは素材の映り込みの強さを使わないので、それに合わせる）
+    setSceneEnvironment(this.envMap, this.scene.environmentIntensity);
+    this.probes?.invalidate(); // 床の色が変わったので周りの映り込みを撮り直す
     this.floorMat.color.set(b.floor);
     this.floorMat.roughness = b.floorRough;
     // 実写テクスチャがあればそれを使い、なければ手続き生成のものへ戻す
@@ -576,8 +572,8 @@ export class Stage {
     this.controls.maxPolarAngle = on ? Math.PI / 2 : Math.PI / 2 - 0.04;
     const fog = this.scene.fog as THREE.Fog | null;
     if (fog) {
-      fog.near = 4.5 * (on ? FLAT_K : 1);
-      fog.far = 13 * (on ? FLAT_K : 1);
+      fog.near = 12 * (on ? FLAT_K : 1);
+      fog.far = 28 * (on ? FLAT_K : 1);
     }
     this.preset(next);
   }
@@ -708,12 +704,12 @@ export class Stage {
 
   /**
    * 描画が重い端末では後処理を軽くする。通常の描画の 90 フレームの間隔の中央値が 28ms（約 36fps）を超えたら、
-   * 間接光 → 反射の順に外して組み直す
+   * 間接光を外して組み直す
    */
   private watchSpeed(now: number) {
     const dt = now - this.lastFrame;
     this.lastFrame = now;
-    if (dt <= 0 || dt > 200 || this.quality >= 2) return; // タブの切り替えなどの空白は数えない
+    if (dt <= 0 || dt > 200 || this.quality >= 1) return; // タブの切り替えなどの空白は数えない
     this.frameTimes.push(dt);
     if (this.frameTimes.length < 90) return;
     const sorted = [...this.frameTimes].sort((a, b) => a - b);

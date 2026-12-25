@@ -20,8 +20,10 @@ stage.scene.add(view.group);
 view.rebuildAll();
 stage.setBackdrop(kit.background);
 stage.onBeforeRender = () => view.updateDetail(stage.detailEye());
-// 写真モード（視点が止まったら写真に近い画へ仕上げる）。セッティングのカスタムはマス目の図面なので使わない
-stage.photoEnabled = true;
+// 写真モード（視点が止まったら写真に近い画へ仕上げる）は使わない。動かすたび・止まるたびに見た目が大きく変わるのは
+// 良くない（かつやさん 12-25）。普段の描画をパストレースの画に寄せる。?photo で試せるようにだけ残す
+const PHOTO_MODE = new URLSearchParams(location.search).has('photo');
+stage.photoEnabled = PHOTO_MODE;
 stage.sceneVersion = () => view.version;
 stage.probeTargets = () => view.probeTargets();
 stage.beforePhoto = () => view.showAllDetail();
@@ -152,7 +154,7 @@ function setMode(m: Mode) {
   if (m === 'setting' && was !== 'setting') stage.setFlat(true, 'top');
   if (m !== 'setting' && was === 'setting') stage.setFlat(false, 'quarter');
   stage.setGrid(m === 'setting');
-  stage.photoEnabled = m !== 'setting';
+  stage.photoEnabled = PHOTO_MODE && m !== 'setting';
   // セッティングのモードでは、選んだパーツをそのままドラッグで動かせる（長押しは要らない）
   stage.immediateDrag = m === 'setting';
   backToOverview();

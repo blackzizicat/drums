@@ -69,6 +69,11 @@ export class ReflectionProbes {
     if (t) this.capture(t);
   }
 
+  /** 環境や背景が変わったので撮り直す */
+  invalidate() {
+    this.version = -1;
+  }
+
   /** すぐに全部撮る（撮影スクリプトの確認用） */
   flush(version: number, targets: { id: string; center: THREE.Vector3; objects: THREE.Object3D[]; assign: THREE.Object3D[] }[]) {
     this.version = version;
@@ -141,6 +146,8 @@ export class ReflectionProbes {
       p.clones.set(mat, c);
     }
     c.envMap = tex;
+    // 素材に envMap を渡すとシーンの environmentIntensity が掛からないので、ここで掛ける
+    c.envMapIntensity = (std.envMapIntensity ?? 1) * this.scene.environmentIntensity;
     return c;
   }
 }

@@ -33,6 +33,31 @@ function tex(key: string, w: number, h: number, srgb: boolean, draw: (c: CanvasR
   return t;
 }
 
+/**
+ * 環境の光を弱める素材（胴の内側など）。WebGPU の描画では、素材に envMap が無いと envMapIntensity が効かない
+ * （シーンの environmentIntensity だけが使われる）ので、シーンの環境を素材に直接渡して強さを掛ける
+ */
+const dimmed: { mat: THREE.MeshStandardMaterial; k: number }[] = [];
+let sceneEnv: { tex: THREE.Texture | null; intensity: number } = { tex: null, intensity: 1 };
+
+function dimEnv<T extends THREE.MeshStandardMaterial>(mat: T, k: number): T {
+  dimmed.push({ mat, k });
+  if (sceneEnv.tex) {
+    mat.envMap = sceneEnv.tex;
+    mat.envMapIntensity = k * sceneEnv.intensity;
+  }
+  return mat;
+}
+
+/** シーンの環境が変わったとき（stage.ts）。弱めた素材にも同じ環境を渡す */
+export function setSceneEnvironment(tex: THREE.Texture, intensity: number) {
+  sceneEnv = { tex, intensity };
+  for (const { mat, k } of dimmed) {
+    mat.envMap = tex;
+    mat.envMapIntensity = k * intensity;
+  }
+}
+
 function cached<T extends THREE.Material>(key: string, make: () => T): T {
   let m = materials.get(key) as T | undefined;
   if (!m) materials.set(key, (m = make()));
@@ -485,9 +510,11 @@ export function snareMetalMaterial(kind: 'brass' | 'steel') {
 export function innerShellMaterial(wood?: ShellTextures | null) {
   if (wood) {
     // 胴の内側は塗装しない木地（シェルの木目の画像を使う。つやは無い）
-    return cached('inner-glb', () => new THREE.MeshStandardMaterial({ name: 'shell_inner', color: '#b48d5c', map: wood.map, normalMap: wood.normalMap, roughness: 0.8, side: THREE.DoubleSide }));
+    // 胴の中は外からの光がほとんど届かない（パストレースでは暗い）。環境の光を弱めて、クリアヘッド越しに
+    // 中が明るく見えないようにする
+    return cached('inner-glb', () => dimEnv(new THREE.MeshStandardMaterial({ name: 'shell_inner', color: '#7a5f3e', map: wood.map, normalMap: wood.normalMap, roughness: 0.8, side: THREE.DoubleSide }), 0.12));
   }
-  return cached('inner', () => new THREE.MeshStandardMaterial({ name: 'shell_inner', color: '#b48d5c', map: woodTex(), roughness: 0.75, side: THREE.DoubleSide }));
+  return cached('inner', () => dimEnv(new THREE.MeshStandardMaterial({ name: 'shell_inner', color: '#7a5f3e', map: woodTex(), roughness: 0.75, side: THREE.DoubleSide }), 0.12));
 }
 
 const HARDWARE: Record<HardwareFinish, { color: string; roughness: number }> = {
